@@ -1093,9 +1093,42 @@ def show_message(text):
                        timeout=10, capture_output=True)
 
 
+def shell_terminal():
+    """Giá trị của TERMINAL, kể cả khi chỉ được đặt trong .bashrc hoặc .zshrc."""
+    value = os.environ.get("TERMINAL", "")
+    if value:
+        return value
+    try:
+        done = subprocess.run(
+            [os.environ.get("SHELL") or "/bin/bash", "-ic", 'echo "lichhen=$TERMINAL"'],
+            capture_output=True, text=True, errors="replace", timeout=10,
+            stdin=subprocess.DEVNULL, start_new_session=True)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    found = re.findall(r"^lichhen=(.*)$", done.stdout, re.M)
+    return found[-1].strip() if found else ""
+
+
+def remember_terminal():
+    """Ghi lại terminal người dùng chọn, vì rofi thường không thấy biến TERMINAL."""
+    cfg, value = settings(), shell_terminal()
+    command = shlex.split(value)
+    path = command and shutil.which(os.path.expanduser(command[0]))
+    cfg.pop("terminal", None)
+    if path:
+        cfg["terminal"] = [os.path.abspath(path), *command[1:]]
+    save_settings(cfg)
+    if value and not path:
+        print(f"Không tìm thấy terminal {value} ghi trong biến TERMINAL.")
+    try:
+        print("Terminal khi mở từ rofi:", shlex.join(terminal_command()[:-1]))
+    except ValueError as e:
+        print(e)
+
+
 def terminal_command():
-    """Lệnh mở terminal, ưu tiên biến TERMINAL rồi tới terminal mặc định của Debian."""
-    choices = [shlex.split(os.environ.get("TERMINAL", ""))]
+    """Lệnh mở terminal: loại đã ghi lại khi cài, biến TERMINAL, rồi mặc định của Debian."""
+    choices = [settings().get("terminal"), shlex.split(os.environ.get("TERMINAL", ""))]
     choices += [[name] for name in (
         "x-terminal-emulator", "kitty", "ghostty", "alacritty", "wezterm", "foot",
         "gnome-terminal", "xfce4-terminal", "konsole", "terminator", "urxvt", "st", "xterm")]
@@ -1104,7 +1137,8 @@ def terminal_command():
             name = os.path.basename(command[0])
             flag = {"gnome-terminal": "--", "xfce4-terminal": "-x", "terminator": "-x"}
             return [*command, flag.get(name, "-e")]
-    raise ValueError("Không tìm thấy terminal. Hãy đặt biến TERMINAL, ví dụ TERMINAL=kitty")
+    raise ValueError("Không tìm thấy terminal. Hãy đặt biến TERMINAL rồi "
+                     "chạy lại: lichhen install")
 
 
 def open_terminal():
@@ -1248,6 +1282,7 @@ def cmd_install(_args):
                         f'Exec="{INSTALLED}"{command}\n'
                         f"Icon=appointment-new\nTerminal={terminal}\n{extra}")
 
+    remember_terminal()
     desktop_entry(LAUNCHER, "", "false", "Categories=Office;Calendar;\n")
     desktop_entry(AUTOSTART, " daemon", "false")
 

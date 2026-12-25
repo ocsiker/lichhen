@@ -234,11 +234,13 @@ Trong chế độ `run`, bạn cũng có thể gõ cả lệnh, ví dụ `lichhe
 
 Nếu rofi `run` không thấy `lichhen`, hãy đăng xuất rồi đăng nhập lại để `~/.local/bin` có trong `PATH`.
 
-**Chọn terminal:** chương trình dùng terminal mặc định của hệ thống. Muốn dùng terminal khác, thêm dòng này vào `~/.profile` rồi đăng nhập lại:
+**Chọn terminal:** khi cài đặt, chương trình ghi lại terminal trong biến `TERMINAL` của bạn, kể cả khi biến này chỉ nằm trong `~/.bashrc` hoặc `~/.zshrc`. Nếu không có biến này, chương trình dùng terminal mặc định của hệ thống. Khi bạn đổi `TERMINAL`, mở terminal mới rồi chạy lại:
 
 ```bash
-export TERMINAL=kitty
+lichhen install
 ```
+
+Dòng "Terminal khi mở từ rofi" cho biết terminal nào sẽ được dùng.
 
 ### Tất cả các lệnh
 
