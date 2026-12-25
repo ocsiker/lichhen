@@ -626,7 +626,7 @@ def cmd_icloud(args):
         raise ValueError(f"iCloud báo lỗi: {e}") from None
     except (urllib.error.URLError, ET.ParseError) as e:
         raise ValueError(f"Không kết nối được tới iCloud: {e}") from None
-    save_settings({"icloud": acc})
+    save_settings({**cfg, "icloud": acc})
     store.queue_all_events()
     ensure_daemon()
     print(f'\nĐã kết nối. Lịch hẹn sẽ nằm trong lịch "{CALENDAR_NAME}" trên iPhone.\n'
@@ -880,6 +880,99 @@ def cmd_uninstall(_args):
     print(f"Đã gỡ. Dữ liệu lịch hẹn vẫn còn ở {DATA}")
 
 
+# ---------------------------------------------------------------- gõ tiếng Việt kiểu Telex
+
+TONES = {"s": "\u0301", "f": "\u0300", "r": "\u0309", "x": "\u0303", "j": "\u0323"}
+VOWELS = "aăâeêioôơuưy"
+SYLLABLE = re.compile(rf"(ngh|ng|nh|gh|gi(?=[{VOWELS}])|qu|ch|kh|ph|th|tr|[bcdđghklmnpqrstvx])?"
+                      rf"([{VOWELS}]*)(ch|ng|nh|[cmnpt])?")
+# Các cụm nguyên âm có thật, và các dạng chưa bỏ dấu xong (uo, ie, ye...).
+CLUSTERS = set("""a ă â e ê i o ô ơ u ư y ai ao au ay âu ây eo êu ia iê iu oa oă oe oi ôi ơi
+ua uâ uê ui uô uơ uy ưa ưi ươ ưu yê iêu oai oao oay oeo uây uôi uya uyê uyu ươi ươu yêu
+eu ie ieu oo uo uoi uou ưo ưoi ưou uu uay uau ye yeu uye ue""".split())
+
+
+def split_tone(word):
+    """Tách dấu thanh: 'khám' thành ('kham', dấu sắc)."""
+    tone, out = "", ""
+    for ch in unicodedata.normalize("NFD", word):
+        if ch in TONES.values():
+            tone = ch
+        else:
+            out += ch
+    return unicodedata.normalize("NFC", out), tone
+
+
+def add_tone(word, tone):
+    """Đặt dấu thanh đúng nguyên âm: hòa, hoàn, thuế, người."""
+    if not tone:
+        return word
+    m = SYLLABLE.fullmatch(word.lower())
+    start, cluster = m.start(2), m[2]
+    marked = [i for i, ch in enumerate(cluster) if ch in "ăâêôơư"]
+    if marked:
+        at = marked[-1]
+    elif m[3]:
+        at = len(cluster) - 1
+    else:
+        at = 1 if len(cluster) == 3 else 0
+    at += start
+    return word[:at] + unicodedata.normalize("NFC", word[at] + tone) + word[at + 1:]
+
+
+def telex(word, key):
+    """Trả về từ sau khi gõ thêm một phím theo kiểu Telex."""
+    plain, tone = split_tone(word)
+    k, low = key.lower(), plain.lower()
+    m = SYLLABLE.fullmatch(low)
+    if not m or (m[2] and m[2] not in CLUSTERS):
+        return word + key  # không phải âm tiết tiếng Việt
+
+    def recase(new):
+        return "".join(n.upper() if o.isupper() else n for n, o in zip(new, plain))
+
+    cluster, start = m[2], m.start(2)
+    if k in TONES and cluster:
+        if tone == TONES[k]:
+            return plain + key  # gõ lần hai để lấy lại chữ cái
+        return add_tone(plain, TONES[k])
+    if k == "z" and tone:
+        return plain
+    if k == "d" and low[:1] == "d" and (cluster or low == "d"):
+        return add_tone(recase("đ" + low[1:]), tone)
+    if k == "d" and low == "đ":
+        return recase("d") + key
+
+    changes = {"a": ("aâ", "ăâ"), "e": ("eê",), "o": ("oô", "ơô"),
+               "w": ("uoươ", "uôươ", "ưoươ", "uaưa", "uuưu", "aă", "âă", "oơ", "ôơ", "uư")}.get(k, ())
+    for change in changes:
+        old, new = change[:len(change) // 2], change[len(change) // 2:]
+        if old == "ua" and m[3]:
+            continue
+        if cluster == "uo" and new == "ươ" and not m[3] and m[1] in ("h", "kh", "th"):
+            new = "uơ"  # thuở, huơ; gõ tiếp thành thương, hương thì đổi ở dưới
+        changed = cluster.replace(old, new, 1)
+        if changed != cluster and changed in CLUSTERS:
+            return add_tone(recase(low[:start] + changed + low[start + len(cluster):]), tone)
+    undo = {"a": {"â": "a"}, "e": {"ê": "e"}, "o": {"ô": "o"},
+            "w": {"ă": "a", "ơ": "o", "ư": "u"}}.get(k, {})
+    if any(ch in undo for ch in cluster):
+        restored = "".join(undo.get(ch, ch) for ch in cluster)
+        return recase(low[:start] + restored + low[start + len(cluster):]) + key
+    if k == "w" and m[1] and not cluster:
+        return word + ("Ư" if key.isupper() else "ư")
+
+    if cluster == "uơ" and not m[3] and k in "iucmnpt" and m[1] != "qu":
+        plain = recase(low[:start] + "ươ")
+        return add_tone(plain + key, tone)
+
+    # Thêm chữ thường: dấu thanh có thể phải dời chỗ, như hòa thành hoàn.
+    longer = SYLLABLE.fullmatch((plain + key).lower())
+    if tone and longer and longer[2] in CLUSTERS:
+        return add_tone(plain + key, tone)
+    return word + key
+
+
 # ---------------------------------------------------------------- sửa chữ kiểu vim
 
 ESC = "\x1b"
@@ -895,8 +988,10 @@ class LineEditor:
     """Một dòng chữ có chế độ normal và insert như vim."""
 
     register = ""  # dùng chung giữa các ô
+    telex_on = True  # Ctrl-t để bật tắt, dùng chung giữa các ô
 
-    def __init__(self, text="", insert=False):
+    def __init__(self, text="", insert=False, vietnamese=False):
+        self.vietnamese = vietnamese  # ô này có cần gõ tiếng Việt không
         self.text = text
         self.pos = len(text)
         self.insert = insert
@@ -939,8 +1034,13 @@ class LineEditor:
         elif k == "\x15":  # Ctrl-u
             self.replace(0, self.pos)
         elif k.isprintable():
-            # Bộ gõ có thể gửi dấu rời, ghép lại thành một ký tự.
-            before = unicodedata.normalize("NFC", self.text[:self.pos] + k)
+            before = self.text[:self.pos]
+            if self.vietnamese and LineEditor.telex_on and k.isascii() and k.isalpha():
+                word = re.search(r"[^\W\d_]*$", before)[0]
+                before = before[:len(before) - len(word)] + telex(word, k)
+            else:
+                # Bộ gõ có thể gửi dấu rời, ghép lại thành một ký tự.
+                before = unicodedata.normalize("NFC", before + k)
             self.text = before + self.text[self.pos:]
             self.pos = len(before)
         self.clamp()
@@ -1166,6 +1266,7 @@ KHÁC
 KHI THÊM HOẶC SỬA LỊCH HẸN
   Esc          về chế độ normal
   i a I A      vào chế độ insert
+  Ctrl-t       bật, tắt gõ tiếng Việt kiểu Telex
   h l w b e 0 ^ $ f t F T ; ,   di chuyển
   d c y        kết hợp với phép di chuyển: dw, c$, ciw, dt,
   x D C s S r p P u             như trong vim
@@ -1286,7 +1387,7 @@ class Form:
             values = (" ".join(row["text"].split()), fmt(row["at"]),
                       str(row["before"] or ""))
         self.original = values
-        self.fields = [LineEditor(v) for v in values]
+        self.fields = [LineEditor(v, vietnamese=i == 0) for i, v in enumerate(values)]
         self.index = 0
         if not row or rewrite:
             self.fields[0].operate("c", "c", 1)
@@ -1684,7 +1785,11 @@ class App:
         color = {"INSERT": self.green, "SELECT": self.yellow, "NORMAL": self.blue}[mode]
         self.put(y, 0, f" {mode} ", color | curses.A_REVERSE | curses.A_BOLD)
         if field:
-            hint = ("Enter ô kế tiếp, Esc về normal" if field.insert else
+            hint = ("Enter ô kế tiếp, Esc về normal, Ctrl-t tắt Telex"
+                    if field.insert and field.vietnamese and LineEditor.telex_on else
+                    "Enter ô kế tiếp, Esc về normal, Ctrl-t bật Telex"
+                    if field.insert and field.vietnamese else
+                    "Enter ô kế tiếp, Esc về normal" if field.insert else
                     "Enter lưu, i nhập, j k đổi ô, q đóng")
         elif self.level == FILE_LEVEL:
             hint = "h quay lại  Enter mở  a đính kèm  dd gỡ  J K cuộn  ? trợ giúp"
@@ -1713,7 +1818,11 @@ class App:
                 self.help_top = max(0, min(self.help_top + (1 if k == "j" else -1), last))
             return
         self.say("")
-        if self.prompt:
+        if k == "\x14" and (self.prompt or self.form):  # Ctrl-t
+            LineEditor.telex_on = not LineEditor.telex_on
+            save_settings({**settings(), "telex": LineEditor.telex_on})
+            self.say("Đã bật gõ Telex" if LineEditor.telex_on else "Đã tắt gõ Telex")
+        elif self.prompt:
             self.prompt_key(k)
         elif self.form:
             self.form_key(k)
@@ -1721,7 +1830,8 @@ class App:
             self.list_key(k)
 
     def open_prompt(self, kind):
-        self.prompt_kind, self.prompt = kind, LineEditor(insert=True)
+        self.prompt_kind = kind
+        self.prompt = LineEditor(insert=True, vietnamese=kind == "/")
 
     def prompt_key(self, k):
         if k == ESC or (k in BACKSPACE and not self.prompt.text):
@@ -2078,11 +2188,24 @@ class App:
             self.handle(k)
 
 
+def use_utf8():
+    """Terminal luôn dùng UTF-8, kể cả khi máy đặt ngôn ngữ là C hoặc thiếu locale."""
+    for name in ("", "C.UTF-8", "en_US.UTF-8", "vi_VN.UTF-8"):
+        try:
+            locale.setlocale(locale.LC_CTYPE, name)
+        except locale.Error:
+            continue
+        if locale.nl_langinfo(locale.CODESET).upper().replace("-", "") == "UTF8":
+            return
+    raise ValueError("Máy chưa có ngôn ngữ UTF-8. Hãy chạy: sudo locale-gen en_US.UTF-8")
+
+
 def cmd_ui(_args):
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise ValueError("Hãy chạy lichhen trong terminal")
     ensure_daemon()
-    locale.setlocale(locale.LC_ALL, "")
+    use_utf8()
+    LineEditor.telex_on = settings().get("telex", True)
     os.environ.setdefault("ESCDELAY", "25")  # phím Esc có tác dụng ngay
     try:
         curses.wrapper(lambda screen: App(screen).run())

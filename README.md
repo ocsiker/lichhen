@@ -164,6 +164,8 @@ Khi thêm, bạn ở sẵn chế độ insert: gõ xong một ô thì bấm `Ent
 | `q` `:q` | Đóng nếu chưa sửa gì |
 | `:q!` `ZQ` | Đóng và bỏ thay đổi |
 
+**Gõ tiếng Việt:** ô Nội dung và ô tìm kiếm có sẵn kiểu gõ Telex, không cần cài bộ gõ. Ví dụ `Khams rawng` thành "Khám răng". Bấm `Ctrl-t` để tắt khi gõ tiếng Anh hoặc khi bạn dùng bộ gõ riêng như ibus hay fcitx; chương trình nhớ lựa chọn này. Để lấy lại chữ cái đã thành dấu, gõ phím đó thêm một lần, ví dụ `tess` thành "tes".
+
 Trong chế độ insert, `Esc` về chế độ normal, `Tab` sang ô kế, `Ctrl-w` xóa một từ và `Ctrl-u` xóa tới đầu dòng.
 
 ### Dùng lệnh
@@ -242,6 +244,10 @@ Trên iPhone, mở ứng dụng Lịch, tự thêm một lịch iCloud tên đú
 **File ghi "chỉ có trên Linux"**
 
 iCloud đã không nhận file đó. Lý do hiện ở đầu phần xem trước khi bạn chọn file. Để thử gửi lại, gỡ file bằng `dd` rồi bấm `u`.
+
+**Không gõ được tiếng Việt**
+
+Bấm `Ctrl-t` khi đang nhập nội dung để bật kiểu gõ Telex có sẵn. Nếu chữ bị nhân đôi hoặc sai dấu vì máy cũng đang bật bộ gõ, hãy tắt một trong hai.
 
 **Linux không hiện thông báo**
 
