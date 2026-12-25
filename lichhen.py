@@ -265,7 +265,7 @@ class Store:
                 self._delete_alerts(appt_id)
             # Không nhắc lại lịch đã qua khi chỉ sửa nội dung hoặc hoàn tác.
             alerts = {at} if at > now - LATE else set()
-            if before and at - before * 60 > now:
+            if at - before * 60 > now and early_reminder(at, start, times, before):
                 alerts.add(at - before * 60)
             self._add_alerts(appt_id, text, at, alerts)
             self._touch_event(appt_id)
@@ -296,7 +296,8 @@ class Store:
                     self._add_alerts(r["id"], r["text"], last, {last})
                 if following:
                     alerts = {at}
-                    if r["before"] and at - r["before"] * 60 > now - LATE:
+                    if (at - r["before"] * 60 > now - LATE
+                            and early_reminder(at, r["start"], r["times"], r["before"])):
                         alerts.add(at - r["before"] * 60)
                     self._add_alerts(r["id"], r["text"], at, alerts)
 
@@ -405,13 +406,13 @@ def plain(s):
 
 
 def parse_times(s, at):
-    """Các giờ báo thêm trong ngày: '12:00 20:00', hoặc '2 lần cách 4h' tính từ at."""
+    """Các giờ báo thêm trong ngày: '12:00 20:00', hoặc '3 +15' (3 lần nữa, cách 15 phút)."""
     s, first = plain(s), dt.datetime.fromtimestamp(at).replace(second=0)
     if not s:
         return ""
     found = []
-    m = re.fullmatch(r"(?:them )?(\d{1,2}) lan(?: nua)?,? (?:cach|moi)(?: nhau)? "
-                     r"(?:(\d{1,2}) ?(?:h|gio) ?)?(?:(\d{1,3}) ?(?:p|phut)?)?", s)
+    m = re.fullmatch(r"(?:them )?(\d{1,2}) ?(?:\+|lan(?: nua)?,? (?:cach|moi)(?: nhau)? ) ?"
+                     r"(?:(\d{1,2}) ?(?:h|gio) ?)?(?:(\d{1,3}) ?(?:p|phut|')?)?", s)
     if m and (m[2] or m[3]):
         gap = dt.timedelta(hours=int(m[2] or 0), minutes=int(m[3] or 0))
         found = [first + gap * i for i in range(1, int(m[1]) + 1)]
@@ -420,7 +421,7 @@ def parse_times(s, at):
             m = re.fullmatch(r"(\d{1,2})(?::|h|g)(\d{2})?", word)
             if not m or int(m[1]) > 23 or int(m[2] or 0) > 59:
                 raise ValueError("Giờ báo thêm chưa đúng. Ví dụ: 12:00 20:00, "
-                                 "hoặc 2 lần nữa cách 4h")
+                                 "hoặc 3 +15 (3 lần nữa, cách 15 phút)")
             found.append(first.replace(hour=int(m[1]), minute=int(m[2] or 0)))
     if any(t <= first for t in found):
         raise ValueError(f"Giờ báo thêm phải sau giờ hẹn đầu tiên ({first:%H:%M})")
@@ -437,6 +438,16 @@ def day_times(at, times):
     first = dt.datetime.fromtimestamp(at)
     return [at] + [int(first.replace(hour=int(clock[:2]), minute=int(clock[3:]), second=0)
                        .timestamp()) for clock in times.split()]
+
+
+def early_reminder(at, start, times, before):
+    """Lần báo này có nhắc trước không. Các lần quá sát nhau thì chỉ lần đầu có."""
+    if not before or not times:
+        return bool(before)
+    clocks = [f"{dt.datetime.fromtimestamp(start):%H:%M}", *times.split()]
+    i = clocks.index(f"{dt.datetime.fromtimestamp(at):%H:%M}")
+    minutes = [int(c[:2]) * 60 + int(c[3:]) for c in clocks]
+    return i == 0 or minutes[i] - minutes[i - 1] > before
 
 
 def base_time(appt):
@@ -575,9 +586,9 @@ def first_time(at, rule):
 
 
 def check_before(at, rule, times, before):
-    found = list(itertools.islice(occurrences(at, rule, times), 2 * MAX_TIMES))
-    if any(b - a < before * 60 for a, b in zip(found, found[1:])):
-        raise ValueError("Nhắc trước không được dài hơn khoảng cách giữa hai lần báo")
+    days = [day_times(day, times) for day in itertools.islice(occurrence_days(at, rule), 8)]
+    if any(b[0] - a[-1] < before * 60 for a, b in zip(days, days[1:])):
+        raise ValueError("Nhắc trước không được dài hơn khoảng cách giữa hai ngày hẹn")
 
 
 def fmt(ts):
@@ -804,19 +815,20 @@ def ics(uid, appt, rev, files=(), part=0):
         return out
 
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//lichhen//VI"]
+    first = appt["start"] if appt["repeat"] else base_time(appt)
+    at = day_times(first, appt["times"])[part]  # khi lặp thì là lần đầu của chuỗi
     if appt["repeat"]:
         # Phải ghi giờ địa phương: "thứ 2 lúc 6:00" ở Việt Nam là chủ nhật theo giờ UTC.
-        start, zone = day_times(appt["start"], appt["times"])[part], timezone_name()
-        lines += vtimezone(zone, start)
+        zone = timezone_name()
+        lines += vtimezone(zone, at)
         times = [f"{name};TZID={zone}:{dt.datetime.fromtimestamp(t):%Y%m%dT%H%M%S}"
-                 for name, t in (("DTSTART", start), ("DTEND", start + 1800))]
+                 for name, t in (("DTSTART", at), ("DTEND", at + 1800))]
         rule = rule_parts(appt["repeat"])
         if "UNTIL" in rule:
             end = dt.datetime.strptime(rule["UNTIL"] + "235959", "%Y%m%d%H%M%S")
             rule["UNTIL"] = utc(end.timestamp())
         times.append("RRULE:" + ";".join(f"{k}={v}" for k, v in rule.items()))
     else:
-        at = day_times(base_time(appt), appt["times"])[part]
         times = [f"DTSTART:{utc(at)}", f"DTEND:{utc(at + 1800)}"]
     lines += ["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{utc(time.time())}", f"SEQUENCE:{rev}",
               *times, f"SUMMARY:{esc(appt['text'])}"]
@@ -829,7 +841,8 @@ def ics(uid, appt, rev, files=(), part=0):
         lines.append(f"DESCRIPTION:{esc(note)}")
     if part == 0:  # iCloud cấp mã file riêng cho từng sự kiện
         lines += [f["managed"] for f in files if f["managed"]]
-    for minutes in sorted({0, appt["before"]}):
+    early = early_reminder(at, first, appt["times"], appt["before"])
+    for minutes in (0, appt["before"]) if early else (0,):
         lines += ["BEGIN:VALARM", f"UID:{uid}-{minutes}", "ACTION:DISPLAY",
                   f"DESCRIPTION:{esc(appt['text'])}",
                   f"TRIGGER:{f'-PT{minutes}M' if minutes else 'PT0S'}", "END:VALARM"]
@@ -1740,7 +1753,7 @@ def render_image(path, width, height):
 class Form:
     LABELS = ("Nội dung", "Thời gian", "Báo thêm", "Lặp lại", "Nhắc trước", "Link")
     HINTS = ("", "15:30 | mai 8:00 | 28/12 9:00 | +30",
-             "trong ngày, ví dụ: 12:00 20:00 | 2 lần nữa cách 4h",
+             "12:00 20:00 | 3 +15 (3 lần nữa, cách 15 phút) | 2 +4h",
              "để trống, hoặc: ngày | 2 tuần | T2 T4 T6 | tháng đến 30/6",
              "số phút, để trống nếu chỉ cần báo đúng giờ",
              "không bắt buộc, nhiều link thì cách nhau bằng dấu cách")
@@ -2719,7 +2732,7 @@ def main():
     s.add_argument("--before", type=int, default=0, metavar="MINUTES",
                    help="nhắc thêm một lần trước giờ hẹn")
     s.add_argument("--times", default="", metavar="TIMES",
-                   help="báo thêm trong ngày: '12:00 20:00' hoặc '2 lần cách 4h'")
+                   help="báo thêm trong ngày: '12:00 20:00' hoặc '3 +15' (3 lần nữa, cách 15 phút)")
     s.add_argument("--repeat", default="", metavar="RULE",
                    help="lặp lại: ngày, tuần, '2 tuần', 'T2 T4 T6', tháng, năm, "
                         "'tuần đến 30/6'")

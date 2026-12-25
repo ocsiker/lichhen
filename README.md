@@ -152,7 +152,7 @@ Bấm `a` để thêm. Có sáu ô:
 
 1. **Nội dung**
 2. **Thời gian**, ví dụ `15:30` hoặc `mai 8:00`. Ngày giờ mà chương trình hiểu được hiện ngay bên dưới.
-3. **Báo thêm**, các giờ báo thêm trong cùng ngày, ví dụ `12:00 20:00` hoặc `2 lần nữa cách 4h`. Để trống nếu chỉ báo một lần.
+3. **Báo thêm**, các giờ báo thêm trong cùng ngày, ví dụ `12:00 20:00`, hoặc `3 +15` để báo thêm 3 lần nữa, mỗi lần cách nhau 15 phút. Để trống nếu chỉ báo một lần.
 4. **Lặp lại**, ví dụ `ngày`, `tuần` hoặc `T2 T4 T6`. Để trống nếu không lặp. Xem [Lịch lặp lại](#lịch-lặp-lại).
 5. **Nhắc trước**, số phút muốn được nhắc thêm trước giờ hẹn. Để trống nếu chỉ cần báo đúng giờ.
 6. **Link**, không bắt buộc. Nhiều link thì cách nhau bằng dấu cách.
@@ -190,8 +190,9 @@ Ghi vào ô **Lặp lại**, có dấu hay không dấu đều được. Ba ngà
 | `năm` | Hằng năm |
 | `tuần đến 30/6` | Lặp tới hết ngày 30/6 |
 
-**Nhiều lần trong một ngày:** ghi giờ đầu tiên ở ô **Thời gian** và các giờ còn lại ở ô **Báo thêm**. Ví dụ uống thuốc ba lần mỗi ngày: Thời gian `8:00`, Báo thêm `12:00 20:00`, Lặp lại `ngày`. Nếu các lần cách đều nhau, ghi `2 lần nữa cách 4h`.
+**Nhiều lần trong một ngày:** ghi giờ đầu tiên ở ô **Thời gian** và các giờ còn lại ở ô **Báo thêm**. Ví dụ uống thuốc ba lần mỗi ngày: Thời gian `8:00`, Báo thêm `12:00 20:00`, Lặp lại `ngày`. Nếu các lần cách đều nhau, ghi số lần báo thêm và khoảng cách: `3 +15` là 3 lần nữa cách 15 phút, `2 +4h` là 2 lần nữa cách 4 giờ, `2 +1h30` cũng được.
 
+- **Nhắc trước** áp dụng cho từng lần báo. Nếu các lần quá sát nhau, ví dụ `3 +15` với nhắc trước 30 phút, thì chỉ lần đầu trong ngày được nhắc trước.
 - Danh sách chỉ hiện lần kế tiếp, có dấu `↻`. Qua giờ đó, lịch tự chuyển sang lần sau.
 - Sửa hoặc xóa có tác dụng với mọi lần. Chưa có cách bỏ qua riêng một lần.
 - Lịch hằng tháng vào ngày 29 hoặc 30 bỏ qua tháng không có ngày đó. Lịch vào ngày 31 báo vào ngày cuối của mỗi tháng.
@@ -207,6 +208,7 @@ lichhen add "Nộp hồ sơ" "mai 9:00" --attach ~/form.txt --attach ~/photo.jpg
 lichhen add "Họp nhóm" "mai 14:00" --link https://meet.example.com/abc
 lichhen add "Học đàn" "19:00" --repeat "T2 T5"        # lặp lại mỗi thứ 2 và thứ 5
 lichhen add "Uống thuốc" "8:00" --times "12:00 20:00" --repeat ngày
+lichhen add "Gọi điện" "9:00" --times "3 +15"          # 9:00, 9:15, 9:30, 9:45
 lichhen attach 3 ~/photo.jpg                       # đính kèm vào lịch số 3
 lichhen list                                       # các lịch sắp tới
 lichhen list --all                                 # gồm cả lịch đã qua
