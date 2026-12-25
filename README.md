@@ -116,6 +116,7 @@ Có ba cấp, đi qua lại bằng `h` và `l` như trong yazi: **nhóm ngày**,
 | `dd` | Xóa. `3dd` xóa 3 dòng. Nếu có đánh dấu thì xóa các lịch hẹn đó |
 | `A` | Chọn file đính kèm bằng yazi |
 | `f` | Đính kèm file theo đường dẫn |
+| `gx` | Mở link của lịch hẹn trong trình duyệt |
 | `u` | Hoàn tác thêm, sửa, xóa, đính kèm và gỡ file |
 | `T` | Thử thông báo |
 | `q` `:q` `ZZ` | Thoát |
@@ -139,17 +140,20 @@ Chương trình giữ một bản sao riêng của file. Bạn sửa hoặc xóa
 - **File text:** nội dung được chép vào phần ghi chú của lịch hẹn, tối đa 8.000 ký tự, nên đọc được ngay trong ứng dụng Lịch.
 - **Ảnh và file gốc:** được gửi lên iCloud dưới dạng file đính kèm của sự kiện. Nếu iCloud không nhận, file vẫn xem được trên Linux và ghi "chỉ có trên Linux".
 
+**Nếu ảnh không gửi được sang iPhone, hãy dùng link.** Đưa ảnh lên nơi bạn hay dùng, ví dụ Google Drive hoặc album chia sẻ của iCloud Photos, rồi dán link vào ô **Link** của lịch hẹn. Link nằm trong ô URL và phần ghi chú của sự kiện, bấm vào là mở được trên iPhone.
+
 Mỗi lịch hẹn được tối đa 20 file, tổng cộng 19 MB. [Giới hạn của iCloud](https://support.apple.com/103188) là 20 file và 20 MB cho mỗi sự kiện.
 
 **Ảnh xem trước nét đến đâu tùy terminal.** kitty, Ghostty, WezTerm và foot hiện ảnh thật. Các terminal khác, và khi chạy trong tmux, hiện ảnh ghép từ các ô màu.
 
 ### Thêm và sửa
 
-Bấm `a` để thêm. Có ba ô:
+Bấm `a` để thêm. Có bốn ô:
 
 1. **Nội dung**
 2. **Thời gian**, ví dụ `15:30` hoặc `mai 8:00`. Ngày giờ mà chương trình hiểu được hiện ngay bên dưới.
 3. **Nhắc trước**, số phút muốn được nhắc thêm trước giờ hẹn. Để trống nếu chỉ cần báo đúng giờ.
+4. **Link**, không bắt buộc. Nhiều link thì cách nhau bằng dấu cách.
 
 Khi thêm, bạn ở sẵn chế độ insert: gõ xong một ô thì bấm `Enter` để sang ô kế, bấm `Enter` ở ô cuối để lưu. Khi sửa, bạn bắt đầu ở chế độ normal.
 
@@ -175,6 +179,7 @@ Trong chế độ insert, `Esc` về chế độ normal, `Tab` sang ô kế, `Ct
 lichhen add "Họp nhóm" "15:30"
 lichhen add "Khám răng" "28/12 9:00" --before 30   # nhắc thêm trước 30 phút
 lichhen add "Nộp hồ sơ" "mai 9:00" --attach ~/form.txt --attach ~/photo.jpg
+lichhen add "Họp nhóm" "mai 14:00" --link https://meet.example.com/abc
 lichhen attach 3 ~/photo.jpg                       # đính kèm vào lịch số 3
 lichhen list                                       # các lịch sắp tới
 lichhen list --all                                 # gồm cả lịch đã qua
@@ -207,7 +212,7 @@ Sau đó nạp lại cấu hình bằng `i3-msg reload`.
 | Lệnh | Tác dụng |
 |---|---|
 | `lichhen` | Mở danh sách lịch hẹn |
-| `lichhen add NỘI_DUNG THỜI_GIAN [--before PHÚT] [--attach FILE]` | Thêm lịch hẹn |
+| `lichhen add NỘI_DUNG THỜI_GIAN [--before PHÚT] [--link URL] [--attach FILE]` | Thêm lịch hẹn |
 | `lichhen attach SỐ FILE...` | Đính kèm file |
 | `lichhen list [--all]` | Xem danh sách |
 | `lichhen delete SỐ` | Xóa lịch hẹn |

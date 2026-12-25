@@ -6,6 +6,7 @@ Kết nối iPhone:  lichhen icloud        (ngắt: lichhen icloud --off)
 Mở danh sách:    lichhen               (dùng phím vim, bấm ? để xem)
 Thêm nhanh:      lichhen add "Họp nhóm" "15:30"
                  lichhen add "Khám răng" "28/12 9:00" --before 30
+Kèm link:        lichhen add "Họp" "mai 9:00" --link https://example.com/anh
 Đính kèm file:   lichhen attach 3 note.txt photo.jpg
 Xem / xóa:       lichhen list          lichhen delete 3
 Thử thông báo:   lichhen test
@@ -54,6 +55,7 @@ I3_MARK = "# Lịch hẹn (lichhen)"
 
 LATE = 120  # trễ quá số giây này thì ghi là "đã lỡ"
 MAX_TEXT = 1000
+MAX_LINKS = 4000
 MAX_FILES = 20  # giới hạn của iCloud cho mỗi sự kiện
 MAX_FILE_BYTES = 19 * 1024 * 1024  # iCloud cho 20 MB, chừa chỗ cho phần còn lại
 MAX_NOTE = 8000  # số ký tự của file text được chép vào ghi chú trên iPhone
@@ -88,7 +90,8 @@ CREATE TABLE IF NOT EXISTS appt (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     text TEXT NOT NULL,
     at INTEGER NOT NULL,
-    before INTEGER NOT NULL DEFAULT 0
+    before INTEGER NOT NULL DEFAULT 0,
+    link TEXT NOT NULL DEFAULT ''  -- các link, cách nhau bằng dấu cách
 );
 -- Mỗi lần nhắc trên Linux là một dòng.
 CREATE TABLE IF NOT EXISTS alert (
@@ -136,6 +139,12 @@ class Store:
         if "cancelled" in columns:
             with self.db:
                 self.db.execute("DELETE FROM alert WHERE cancelled=1")
+        if "link" not in [c["name"] for c in self.db.execute("PRAGMA table_info(appt)")]:
+            try:
+                self.db.execute("ALTER TABLE appt ADD COLUMN link TEXT NOT NULL DEFAULT ''")
+            except sqlite3.OperationalError as e:
+                if "duplicate column" not in str(e):  # tiến trình khác vừa thêm xong
+                    raise
 
     def close(self):
         self.db.close()
@@ -201,19 +210,23 @@ class Store:
             with self.db:
                 self.db.execute("DELETE FROM attachment WHERE id=?", (f["id"],))
 
-    def save(self, text, at, before=0, appt_id=None, restore_id=None):
-        """Thêm lịch hẹn, hoặc sửa nếu có appt_id. restore_id: thêm lại với số cũ."""
+    def save(self, text, at, before=0, appt_id=None, restore_id=None, link=None):
+        """Thêm lịch hẹn, hoặc sửa nếu có appt_id. restore_id: thêm lại với số cũ.
+
+        Khi sửa mà không đưa link thì giữ link cũ.
+        """
         now = time.time()
         with self.db:
             if appt_id is None:
                 appt_id = self.db.execute(
-                    "INSERT INTO appt (id, text, at, before) VALUES (?,?,?,?)",
-                    (restore_id, text, at, before)).lastrowid
+                    "INSERT INTO appt (id, text, at, before, link) VALUES (?,?,?,?,?)",
+                    (restore_id, text, at, before, link or "")).lastrowid
                 self.db.execute("UPDATE attachment SET removed_at=NULL, removed_with_appt=0 "
                                 "WHERE appt_id=? AND removed_with_appt=1", (appt_id,))
             else:
-                self.db.execute("UPDATE appt SET text=?, at=?, before=? WHERE id=?",
-                                (text, at, before, appt_id))
+                self.db.execute("UPDATE appt SET text=?, at=?, before=?, "
+                                "link=coalesce(?, link) WHERE id=?",
+                                (text, at, before, link, appt_id))
                 self._delete_alerts(appt_id)
             # Không nhắc lại lịch đã qua khi chỉ sửa nội dung hoặc hoàn tác.
             times = {at} if at > now - LATE else set()
@@ -348,6 +361,21 @@ def read_text(path, limit):
         text = data[:e.start].decode("utf-8-sig")
     text = text.replace("\r\n", "\n").expandtabs(4)
     return "".join(c for c in text if c == "\n" or c.isprintable())
+
+
+def clean_links(s):
+    """Kiểm tra các link cách nhau bằng dấu cách, thêm https:// nếu thiếu."""
+    links = []
+    for link in s.split():
+        if re.match(r"[\w-]+(\.[\w-]+)+([/:?#]|$)", link):
+            link = "https://" + link
+        parts = urllib.parse.urlsplit(link)
+        if parts.scheme not in ("http", "https") or not parts.netloc or not link.isprintable():
+            raise ValueError(f"Link chưa đúng: {link}. Ví dụ: https://example.com/anh")
+        links.append(link)
+    if sum(map(len, links)) > MAX_LINKS:
+        raise ValueError(f"Link dài quá {MAX_LINKS} ký tự")
+    return " ".join(links)
 
 
 def clean_text(s):
@@ -486,7 +514,11 @@ def ics(uid, appt, rev, files=()):
              f"UID:{uid}", f"DTSTAMP:{utc(time.time())}", f"SEQUENCE:{rev}",
              f"DTSTART:{utc(appt['at'])}", f"DTEND:{utc(appt['at'] + 1800)}",
              f"SUMMARY:{esc(appt['text'])}"]
-    note = file_note(files)
+    links = appt["link"].split()
+    if links:
+        lines.append(f"URL;VALUE=URI:{links[0]}")
+    # Ô URL chỉ chứa được một link, nên ghi chú có đủ tất cả.
+    note = "\n\n".join(filter(None, ["\n".join(links), file_note(files)]))
     if note:
         lines.append(f"DESCRIPTION:{esc(note)}")
     lines += [f["managed"] for f in files if f["managed"]]
@@ -715,7 +747,8 @@ def cmd_add(args):
     store = Store()
     at = parse_time(args.when)
     files = [find_file(f) for f in args.attach]
-    i = store.save(clean_text(args.text), at, args.before)
+    link = clean_links(" ".join(args.link))
+    i = store.save(clean_text(args.text), at, args.before, link=link)
     for f in files:
         store.attach(i, f)
     ensure_daemon()
@@ -1255,6 +1288,7 @@ LỊCH HẸN
 
 FILE ĐÍNH KÈM
   A            chọn file bằng yazi
+  gx           mở link của lịch hẹn
   f            đính kèm file theo đường dẫn, Tab để điền nốt
   l            vào danh sách file của lịch hẹn
   o  Enter     mở file bằng ứng dụng mặc định (khi đang ở cột file)
@@ -1378,15 +1412,17 @@ def render_image(path, width, height):
 
 
 class Form:
-    LABELS = ("Nội dung", "Thời gian", "Nhắc trước")
-    HINTS = ("", "15:30 | mai 8:00 | 28/12 9:00 | +30", "số phút, để trống nếu chỉ cần báo đúng giờ")
+    LABELS = ("Nội dung", "Thời gian", "Nhắc trước", "Link")
+    HINTS = ("", "15:30 | mai 8:00 | 28/12 9:00 | +30",
+             "số phút, để trống nếu chỉ cần báo đúng giờ",
+             "không bắt buộc, nhiều link thì cách nhau bằng dấu cách")
 
     def __init__(self, row=None, rewrite=False):
         self.row = row
-        values = ("", "", "")
+        values = ("", "", "", "")
         if row:
             values = (" ".join(row["text"].split()), fmt(row["at"]),
-                      str(row["before"] or ""))
+                      str(row["before"] or ""), row["link"])
         self.original = values
         self.fields = [LineEditor(v, vietnamese=i == 0) for i, v in enumerate(values)]
         self.index = 0
@@ -1418,8 +1454,9 @@ class Form:
         return parse_time(text)
 
     def result(self):
-        """Trả về (nội dung, giờ, nhắc trước). Báo lỗi và nhảy tới ô sai."""
-        checks = (lambda s: clean_text(s), lambda s: self.when(), self.parse_before)
+        """Trả về (nội dung, giờ, nhắc trước, link). Báo lỗi và nhảy tới ô sai."""
+        checks = (lambda s: clean_text(s), lambda s: self.when(), self.parse_before,
+                  clean_links)
         out = []
         for i, check in enumerate(checks):
             try:
@@ -1675,6 +1712,9 @@ class App:
             synced = self.store.is_synced(r["id"])
             lines.append(("Đã đồng bộ với iPhone" if synced else "Đang chờ đồng bộ với iPhone",
                           curses.A_DIM))
+        if r["link"]:
+            lines += [("", 0), ("Link (gx để mở)", self.cyan)]
+            lines += [(line, 0) for link in r["link"].split() for line in wrap(link, width)]
         if files:
             lines += [("", 0), (f"File đính kèm ({r['files']})", self.cyan)]
             for f in files:
@@ -1765,7 +1805,7 @@ class App:
             self.put(y + i, x, line, 0, width)
 
     def draw_form(self, height, width):
-        w, h = min(72, width), 10
+        w, h = min(72, width), 12
         x, y = (width - w) // 2, max(0, (height - h) // 2 - 1)
         title = " Sửa lịch hẹn " if self.form.row else " Thêm lịch hẹn "
         self.put(y, x, "╭─" + title + "─" * (w - 4 - text_width(title)) + "─╮", self.cyan)
@@ -2038,6 +2078,8 @@ class App:
                 self.open_prompt("f")
             else:
                 self.say("Hãy thêm lịch hẹn trước", error=True)
+        elif cmd == "gx":
+            self.open_links(self.current())
         elif cmd == "A":
             self.pick_with_yazi()
         elif cmd == "u":
@@ -2093,12 +2135,12 @@ class App:
 
     def save_form(self):
         try:
-            text, at, before = self.form.result()
+            text, at, before, link = self.form.result()
         except ValueError as e:
             self.say(str(e), error=True)
             return
         old = self.form.row
-        appt_id = self.store.save(text, at, before, old["id"] if old else None)
+        appt_id = self.store.save(text, at, before, old["id"] if old else None, link=link)
         self.undo.append([("edit", old) if old else ("add", appt_id)])
         self.form = None
         self.level = APPT_LEVEL
@@ -2161,15 +2203,24 @@ class App:
 
     def open_file(self):
         f = self.current_file()
-        if not f:
-            return
+        if f and self.xdg_open(str(FILES / f["path"])):
+            self.say(f"Đang mở {f['name']}")
+
+    def open_links(self, row):
+        links = row["link"].split() if row else []
+        if not links:
+            self.say("Lịch hẹn này không có link")
+        elif all([self.xdg_open(link) for link in links]):
+            self.say(f"Đang mở {len(links)} link")
+
+    def xdg_open(self, target):
         if not shutil.which("xdg-open"):
             self.say("Thiếu xdg-open. Hãy chạy: sudo apt install xdg-utils", error=True)
-            return
-        subprocess.Popen(["xdg-open", str(FILES / f["path"])], start_new_session=True,
+            return False
+        subprocess.Popen(["xdg-open", target], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
-        self.say(f"Đang mở {f['name']}")
+        return True
 
     def undo_last(self):
         if not self.undo:
@@ -2185,7 +2236,8 @@ class App:
                 self.store.detach(value, undo=True)
             else:
                 old = {"appt_id" if kind == "edit" else "restore_id": value["id"]}
-                select = self.store.save(value["text"], value["at"], value["before"], **old)
+                select = self.store.save(value["text"], value["at"], value["before"],
+                                         link=value["link"], **old)
         if select:
             self.show(select)
         else:
@@ -2292,6 +2344,8 @@ def main():
     s.add_argument("when", help="15:30, '28/12 9:00', 'mai 8:00', +30")
     s.add_argument("--before", type=int, default=0, metavar="MINUTES",
                    help="nhắc thêm một lần trước giờ hẹn")
+    s.add_argument("--link", action="append", default=[], metavar="URL",
+                   help="kèm link, dùng được nhiều lần")
     s.add_argument("--attach", action="append", default=[], metavar="FILE",
                    help="đính kèm file, dùng được nhiều lần")
     s = add("attach", cmd_attach, "đính kèm file vào lịch hẹn")
