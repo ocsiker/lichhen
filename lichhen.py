@@ -1070,7 +1070,7 @@ def ensure_daemon():
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-# ---------------------------------------------------------------- gọi từ rofi, i3
+# ---------------------------------------------------------------- gọi từ rofi
 
 def in_terminal():
     try:
@@ -1081,7 +1081,7 @@ def in_terminal():
 
 
 def from_launcher():
-    """Được gọi từ rofi, dmenu hoặc phím tắt của i3, không có terminal để hiện chữ."""
+    """Được gọi từ rofi hoặc dmenu, không có terminal để hiện chữ."""
     return (not in_terminal() and not sys.stdout.isatty()
             and bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")))
 

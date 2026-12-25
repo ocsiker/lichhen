@@ -226,21 +226,13 @@ Các cách ghi thời gian:
 | `+30` | 30 phút nữa |
 | `+2h` | 2 giờ nữa |
 
-### Mở từ rofi hoặc phím tắt trong i3
+### Mở từ rofi
 
 Gõ `lichhen` trong rofi, ở chế độ `run` hay `drun` đều được. Một terminal mở ra với ô thêm lịch hẹn sẵn sàng để gõ. Lưu xong, danh sách hiện ra để bạn kiểm tra hoặc đính kèm file, bấm `q` để đóng. Nếu chỉ muốn xem danh sách, bấm `Esc` rồi `q` để đóng ô thêm.
 
 Trong chế độ `run`, bạn cũng có thể gõ cả lệnh, ví dụ `lichhen add "Họp nhóm" "15:30"`. Kết quả hiện bằng thông báo, không mở terminal.
 
 Nếu rofi `run` không thấy `lichhen`, hãy đăng xuất rồi đăng nhập lại để `~/.local/bin` có trong `PATH`.
-
-**Phím tắt:** thêm dòng sau vào `~/.config/i3/config`. Hãy đổi `$mod+n` nếu bạn đã dùng tổ hợp này cho việc khác:
-
-```
-bindsym $mod+n exec --no-startup-id ~/.local/bin/lichhen
-```
-
-Sau đó nạp lại cấu hình bằng `i3-msg reload`.
 
 **Chọn terminal:** chương trình dùng terminal mặc định của hệ thống. Muốn dùng terminal khác, thêm dòng này vào `~/.profile` rồi đăng nhập lại:
 
