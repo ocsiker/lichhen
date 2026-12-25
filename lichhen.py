@@ -6,6 +6,8 @@ Kết nối iPhone:  lichhen icloud        (ngắt: lichhen icloud --off)
 Mở danh sách:    lichhen               (dùng phím vim, bấm ? để xem)
 Thêm nhanh:      lichhen add "Họp nhóm" "15:30"
                  lichhen add "Khám răng" "28/12 9:00" --before 30
+Lặp lại:         lichhen add "Học đàn" "19:00" --repeat "T2 T4 T6"
+Nhiều lần một ngày: lichhen add "Uống thuốc" "8:00" --times "12:00 20:00" --repeat ngày
 Kèm link:        lichhen add "Họp" "mai 9:00" --link https://example.com/anh
 Đính kèm file:   lichhen attach 3 note.txt photo.jpg
 Xem / xóa:       lichhen list          lichhen delete 3
@@ -16,10 +18,12 @@ Lịch hẹn được lưu vào Lịch iCloud nên iPhone tự báo khi đến g
 """
 import argparse
 import base64
+import calendar
 import curses
 import datetime as dt
 import fcntl
 import getpass
+import itertools
 import json
 import locale
 import logging
@@ -56,6 +60,7 @@ I3_MARK = "# Lịch hẹn (lichhen)"
 LATE = 120  # trễ quá số giây này thì ghi là "đã lỡ"
 MAX_TEXT = 1000
 MAX_LINKS = 4000
+MAX_TIMES = 24  # số lần báo trong một ngày
 MAX_FILES = 20  # giới hạn của iCloud cho mỗi sự kiện
 MAX_FILE_BYTES = 19 * 1024 * 1024  # iCloud cho 20 MB, chừa chỗ cho phần còn lại
 MAX_NOTE = 8000  # số ký tự của file text được chép vào ghi chú trên iPhone
@@ -91,7 +96,13 @@ CREATE TABLE IF NOT EXISTS appt (
     text TEXT NOT NULL,
     at INTEGER NOT NULL,
     before INTEGER NOT NULL DEFAULT 0,
-    link TEXT NOT NULL DEFAULT ''  -- các link, cách nhau bằng dấu cách
+    link TEXT NOT NULL DEFAULT '',  -- các link, cách nhau bằng dấu cách
+    -- repeat là quy tắc lặp, viết như RRULE của iCalendar. times là các giờ báo thêm
+    -- trong ngày, ví dụ "12:00 20:00". Khi có một trong hai, at là lần kế tiếp và
+    -- start là lần đầu tiên.
+    repeat TEXT NOT NULL DEFAULT '',
+    times TEXT NOT NULL DEFAULT '',
+    start INTEGER NOT NULL DEFAULT 0
 );
 -- Mỗi lần nhắc trên Linux là một dòng.
 CREATE TABLE IF NOT EXISTS alert (
@@ -102,13 +113,15 @@ CREATE TABLE IF NOT EXISTS alert (
     appt_at INTEGER NOT NULL,
     desktop_done INTEGER NOT NULL DEFAULT 0
 );
--- Sự kiện trên Lịch iCloud. Cần đồng bộ khi rev khác synced.
+-- Sự kiện trên Lịch iCloud. Cần đồng bộ khi rev khác synced. Mỗi giờ báo trong ngày
+-- là một sự kiện riêng, parts là số sự kiện có thể đang nằm trên iCloud.
 CREATE TABLE IF NOT EXISTS event (
     uid TEXT PRIMARY KEY,
     appt_id INTEGER NOT NULL UNIQUE,
     rev INTEGER NOT NULL DEFAULT 1,
     synced INTEGER NOT NULL DEFAULT 0,
-    deleted INTEGER NOT NULL DEFAULT 0
+    deleted INTEGER NOT NULL DEFAULT 0,
+    parts INTEGER NOT NULL DEFAULT 1
 );
 -- File đính kèm. managed là dòng ATTACH do iCloud cấp sau khi nhận file,
 -- refused là lý do iCloud không nhận. Gỡ xong một ngày mới xóa file để còn hoàn tác.
@@ -139,9 +152,15 @@ class Store:
         if "cancelled" in columns:
             with self.db:
                 self.db.execute("DELETE FROM alert WHERE cancelled=1")
-        if "link" not in [c["name"] for c in self.db.execute("PRAGMA table_info(appt)")]:
+        for table, name, kind in (("appt", "link", "TEXT NOT NULL DEFAULT ''"),
+                                  ("appt", "repeat", "TEXT NOT NULL DEFAULT ''"),
+                                  ("appt", "times", "TEXT NOT NULL DEFAULT ''"),
+                                  ("appt", "start", "INTEGER NOT NULL DEFAULT 0"),
+                                  ("event", "parts", "INTEGER NOT NULL DEFAULT 1")):
+            if name in [c["name"] for c in self.db.execute(f"PRAGMA table_info({table})")]:
+                continue
             try:
-                self.db.execute("ALTER TABLE appt ADD COLUMN link TEXT NOT NULL DEFAULT ''")
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
             except sqlite3.OperationalError as e:
                 if "duplicate column" not in str(e):  # tiến trình khác vừa thêm xong
                     raise
@@ -210,34 +229,76 @@ class Store:
             with self.db:
                 self.db.execute("DELETE FROM attachment WHERE id=?", (f["id"],))
 
-    def save(self, text, at, before=0, appt_id=None, restore_id=None, link=None):
+    def save(self, text, at, before=0, appt_id=None, restore_id=None, link=None,
+             repeat=None, times=None, start=None):
         """Thêm lịch hẹn, hoặc sửa nếu có appt_id. restore_id: thêm lại với số cũ.
 
-        Khi sửa mà không đưa link thì giữ link cũ.
+        at là giờ đầu tiên trong ngày. Khi sửa mà không đưa link, repeat hoặc times
+        thì giữ giá trị cũ.
         """
         now = time.time()
         with self.db:
+            old = self.db.execute("SELECT * FROM appt WHERE id=?", (appt_id,)).fetchone()
+            if link is None:
+                link = old["link"] if old else ""
+            if repeat is None:
+                repeat = old["repeat"] if old else ""
+            if times is None:
+                times = old["times"] if old else ""
+            if start is None:
+                same = old and (base_time(old), old["repeat"]) == (at, repeat)
+                start = old["start"] if same and old["start"] else at
+            if (repeat or times) and at <= now:
+                last, following = around(at, repeat, times, now)
+                at = following or last
             if appt_id is None:
                 appt_id = self.db.execute(
-                    "INSERT INTO appt (id, text, at, before, link) VALUES (?,?,?,?,?)",
-                    (restore_id, text, at, before, link or "")).lastrowid
+                    "INSERT INTO appt (id, text, at, before, link, repeat, times, start) "
+                    "VALUES (?,?,?,?,?,?,?,?)",
+                    (restore_id, text, at, before, link, repeat, times, start)).lastrowid
                 self.db.execute("UPDATE attachment SET removed_at=NULL, removed_with_appt=0 "
                                 "WHERE appt_id=? AND removed_with_appt=1", (appt_id,))
             else:
-                self.db.execute("UPDATE appt SET text=?, at=?, before=?, "
-                                "link=coalesce(?, link) WHERE id=?",
-                                (text, at, before, link, appt_id))
+                self.db.execute("UPDATE appt SET text=?, at=?, before=?, link=?, repeat=?, "
+                                "times=?, start=? WHERE id=?",
+                                (text, at, before, link, repeat, times, start, appt_id))
                 self._delete_alerts(appt_id)
             # Không nhắc lại lịch đã qua khi chỉ sửa nội dung hoặc hoàn tác.
-            times = {at} if at > now - LATE else set()
+            alerts = {at} if at > now - LATE else set()
             if before and at - before * 60 > now:
-                times.add(at - before * 60)
-            for t in times:
-                self.db.execute(
-                    "INSERT INTO alert (id, appt_id, text, at, appt_at) VALUES (?,?,?,?,?)",
-                    ("h" + secrets.token_hex(8), appt_id, text, t, at))
+                alerts.add(at - before * 60)
+            self._add_alerts(appt_id, text, at, alerts)
             self._touch_event(appt_id)
         return appt_id
+
+    def _add_alerts(self, appt_id, text, at, alerts):
+        for t in alerts:
+            self.db.execute(
+                "INSERT INTO alert (id, appt_id, text, at, appt_at) VALUES (?,?,?,?,?)",
+                ("h" + secrets.token_hex(8), appt_id, text, t, at))
+
+    def advance_repeats(self, now):
+        """Chuyển các lịch lặp vừa đến giờ sang lần kế tiếp."""
+        for r in self.db.execute("SELECT * FROM appt WHERE (repeat!='' OR times!='') "
+                                 "AND at<=?", (now,)).fetchall():
+            last, following = around(base_time(r), r["repeat"], r["times"], now)
+            at = following or last
+            if at == r["at"]:
+                continue  # đã hết các lần lặp
+            with self.db:
+                # Bỏ qua nếu lịch hẹn vừa bị sửa ở cửa sổ khác.
+                if not self.db.execute("UPDATE appt SET at=? WHERE id=? AND at=? "
+                                       "AND repeat=? AND times=?",
+                                       (at, r["id"], r["at"], r["repeat"], r["times"])).rowcount:
+                    continue
+                if last > r["at"]:  # máy đã tắt qua nhiều lần: chỉ báo lần gần nhất
+                    self._delete_alerts(r["id"])
+                    self._add_alerts(r["id"], r["text"], last, {last})
+                if following:
+                    alerts = {at}
+                    if r["before"] and at - r["before"] * 60 > now - LATE:
+                        alerts.add(at - r["before"] * 60)
+                    self._add_alerts(r["id"], r["text"], at, alerts)
 
     def _touch_event(self, appt_id):
         self.db.execute(
@@ -324,6 +385,199 @@ def parse_time(s, now=None):
     if when <= now:
         raise ValueError("Giờ hẹn này đã qua")
     return int(when.timestamp())
+
+
+DAY_CODES = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+DAY_NAMES = ("T2", "T3", "T4", "T5", "T6", "T7", "CN")
+UNITS = {"ngay": ("DAILY", "ngày"), "tuan": ("WEEKLY", "tuần"),
+         "thang": ("MONTHLY", "tháng"), "nam": ("YEARLY", "năm")}
+REPEAT_HELP = "Lặp lại chưa đúng. Ví dụ: ngày, tuần, 2 tuần, T2 T4 T6, tháng, năm"
+
+
+def rule_parts(rule):
+    return dict(part.split("=") for part in rule.split(";"))
+
+
+def plain(s):
+    """Chữ thường không dấu, để người dùng không cần gõ dấu."""
+    s = unicodedata.normalize("NFD", s.lower().replace("đ", "d"))
+    return " ".join("".join(c for c in s if not unicodedata.combining(c)).split())
+
+
+def parse_times(s, at):
+    """Các giờ báo thêm trong ngày: '12:00 20:00', hoặc '2 lần cách 4h' tính từ at."""
+    s, first = plain(s), dt.datetime.fromtimestamp(at).replace(second=0)
+    if not s:
+        return ""
+    found = []
+    m = re.fullmatch(r"(?:them )?(\d{1,2}) lan(?: nua)?,? (?:cach|moi)(?: nhau)? "
+                     r"(?:(\d{1,2}) ?(?:h|gio) ?)?(?:(\d{1,3}) ?(?:p|phut)?)?", s)
+    if m and (m[2] or m[3]):
+        gap = dt.timedelta(hours=int(m[2] or 0), minutes=int(m[3] or 0))
+        found = [first + gap * i for i in range(1, int(m[1]) + 1)]
+    else:
+        for word in s.replace(",", " ").split():
+            m = re.fullmatch(r"(\d{1,2})(?::|h|g)(\d{2})?", word)
+            if not m or int(m[1]) > 23 or int(m[2] or 0) > 59:
+                raise ValueError("Giờ báo thêm chưa đúng. Ví dụ: 12:00 20:00, "
+                                 "hoặc 2 lần nữa cách 4h")
+            found.append(first.replace(hour=int(m[1]), minute=int(m[2] or 0)))
+    if any(t <= first for t in found):
+        raise ValueError(f"Giờ báo thêm phải sau giờ hẹn đầu tiên ({first:%H:%M})")
+    if any(t.date() != first.date() for t in found):
+        raise ValueError("Các lần báo thêm phải nằm trong cùng một ngày")
+    clocks = sorted({f"{t:%H:%M}" for t in found})
+    if len(clocks) >= MAX_TIMES:
+        raise ValueError(f"Mỗi ngày chỉ báo được tối đa {MAX_TIMES} lần")
+    return " ".join(clocks)
+
+
+def day_times(at, times):
+    """Mọi lần báo trong ngày của at, at là lần đầu tiên."""
+    first = dt.datetime.fromtimestamp(at)
+    return [at] + [int(first.replace(hour=int(clock[:2]), minute=int(clock[3:]), second=0)
+                       .timestamp()) for clock in times.split()]
+
+
+def base_time(appt):
+    """Lần báo đầu tiên trong ngày của lần kế tiếp."""
+    if not appt["times"]:
+        return appt["at"]
+    day = dt.datetime.fromtimestamp(appt["at"]).date()
+    clock = dt.datetime.fromtimestamp(appt["start"]).time()
+    return int(dt.datetime.combine(day, clock).timestamp())
+
+
+def parse_repeat(s):
+    """'tuần', '2 tuần', 'T2 T4 T6', 'tháng đến 30/6' thành quy tắc lặp."""
+    s = plain(s)
+    if not s:
+        return ""
+    s, _, end = s.partition(" den ")
+    s = re.sub(r"^(lap lai )?(hang|moi) ", "", s)
+    s = re.sub(r"\bthu (?=[2-7])", "t", s).replace("chu nhat", "cn")
+    m = re.fullmatch(r"(?:(?:([1-9]\d?) ?)?(ngay|tuan|thang|nam)\b)?,? ?(.*)", s)
+    if not m or not (m[2] or m[3]):
+        raise ValueError(REPEAT_HELP)
+    unit, rest = m[2] or "tuan", m[3]
+    rule = [f"FREQ={UNITS[unit][0]}"]
+    if m[1] and m[1] != "1":
+        rule.append(f"INTERVAL={m[1]}")
+    if unit == "thang" and rest == "ngay cuoi":
+        rule.append("BYMONTHDAY=-1")
+    elif rest:
+        days = set()
+        names = [name.lower() for name in DAY_NAMES]
+        for word in re.sub(r" ?- ?", "-", rest).replace(",", " ").split():
+            first, _, last = word.partition("-")
+            if unit != "tuan" or first not in names or (last or first) not in names:
+                raise ValueError(REPEAT_HELP)
+            first, last = names.index(first), names.index(last or first)
+            if last < first:
+                raise ValueError(REPEAT_HELP)
+            days.update(range(first, last + 1))
+        rule.append("BYDAY=" + ",".join(DAY_CODES[d] for d in sorted(days)))
+    if end:
+        d = re.fullmatch(r"(?:ngay )?(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{4}))?", end)
+        if not d:
+            raise ValueError("Ngày kết thúc chưa đúng. Ví dụ: tuần đến 30/6/2027")
+        today = dt.date.today()
+        try:
+            day = dt.date(int(d[3] or today.year), int(d[2]), int(d[1]))
+            if not d[3] and day < today:
+                day = day.replace(year=day.year + 1)
+        except ValueError:
+            raise ValueError(f"Không có ngày {end}") from None
+        rule.append(f"UNTIL={day:%Y%m%d}")
+    return ";".join(rule)
+
+
+def repeat_text(rule):
+    """Viết quy tắc lặp bằng tiếng Việt, theo cách mà parse_repeat đọc lại được."""
+    if not rule:
+        return ""
+    parts = rule_parts(rule)
+    unit = next(name for freq, name in UNITS.values() if freq == parts["FREQ"])
+    n = parts.get("INTERVAL")
+    days = " ".join(DAY_NAMES[DAY_CODES.index(d)] for d in parts.get("BYDAY", "").split(",") if d)
+    text = days if days and not n else " ".join(
+        filter(None, [f"mỗi {n} {unit}" if n else f"hằng {unit}", days]))
+    if "BYMONTHDAY" in parts:
+        text += " ngày cuối"
+    if "UNTIL" in parts:
+        text += f" đến {dt.datetime.strptime(parts['UNTIL'], '%Y%m%d'):%d/%m/%Y}"
+    return text
+
+
+def occurrences(at, rule, times=""):
+    """Lần lượt trả về các lần báo. at phải là lần đầu trong một ngày của chuỗi."""
+    for day in occurrence_days(at, rule):
+        yield from day_times(day, times)
+
+
+def occurrence_days(at, rule):
+    if not rule:
+        yield at
+        return
+    parts, first = rule_parts(rule), dt.datetime.fromtimestamp(at)
+    step, freq = int(parts.get("INTERVAL", 1)), parts["FREQ"]
+    until = parts.get("UNTIL", "21991231")
+    codes = parts.get("BYDAY")
+    days = [DAY_CODES.index(d) for d in codes.split(",")] if codes else [first.weekday()]
+    monday = first - dt.timedelta(days=first.weekday())
+    for i in itertools.count(0, step):
+        if freq == "DAILY":
+            found = [first + dt.timedelta(days=i)]
+        elif freq == "WEEKLY":
+            found = [monday + dt.timedelta(days=i * 7 + d) for d in days]
+        else:
+            months = first.month - 1 + (i if freq == "MONTHLY" else i * 12)
+            year, month = first.year + months // 12, months % 12 + 1
+            last = calendar.monthrange(year, month)[1]
+            day = last if "BYMONTHDAY" in parts else first.day
+            if day > last:  # như lịch iPhone: bỏ qua tháng không có ngày này
+                continue
+            found = [first.replace(year=year, month=month, day=day)]
+        for when in found:
+            if f"{when:%Y%m%d}" > until:
+                return
+            if when >= first:
+                yield int(when.timestamp())
+
+
+def around(at, rule, times, now):
+    """Trả về (lần gần nhất đã qua, lần kế tiếp hoặc None)."""
+    last = at
+    for t in occurrences(at, rule, times):
+        if t > now:
+            return last, t
+        last = t
+    return last, None
+
+
+def first_time(at, rule):
+    """Dời at tới ngày đầu tiên khớp với quy tắc lặp, trả về (at, quy tắc)."""
+    if not rule:
+        return at, rule
+    parts, when = rule_parts(rule), dt.datetime.fromtimestamp(at)
+    if "BYDAY" in parts:
+        while DAY_CODES[when.weekday()] not in parts["BYDAY"].split(","):
+            when += dt.timedelta(days=1)
+    elif parts["FREQ"] == "MONTHLY":
+        if when.day == 31 and "BYMONTHDAY" not in parts:
+            rule = rule.replace("FREQ=MONTHLY", "FREQ=MONTHLY;BYMONTHDAY=-1")
+        elif "BYMONTHDAY" in parts:
+            when = when.replace(day=calendar.monthrange(when.year, when.month)[1])
+    at = int(when.timestamp())
+    if next(occurrences(at, rule), None) is None:
+        raise ValueError("Ngày kết thúc phải sau lần hẹn đầu tiên")
+    return at, rule
+
+
+def check_before(at, rule, times, before):
+    found = list(itertools.islice(occurrences(at, rule, times), 2 * MAX_TIMES))
+    if any(b - a < before * 60 for a, b in zip(found, found[1:])):
+        raise ValueError("Nhắc trước không được dài hơn khoảng cách giữa hai lần báo")
 
 
 def fmt(ts):
@@ -492,7 +746,46 @@ def find_calendar(acc):
     return url
 
 
-def ics(uid, appt, rev, files=()):
+def timezone_name():
+    """Tên múi giờ của máy, ví dụ Asia/Ho_Chi_Minh."""
+    for name in (os.environ.get("TZ", "").lstrip(":"), os.path.realpath("/etc/localtime")):
+        name = name.rpartition("zoneinfo/")[2]
+        if re.fullmatch(r"[A-Za-z_]+(/[\w+-]+)*", name):
+            return name
+    return "Local"
+
+
+def vtimezone(name, start):
+    """Mô tả múi giờ của máy cho iCalendar, gồm các lần đổi giờ mùa trong 10 năm."""
+    def offset(ts):
+        return dt.datetime.fromtimestamp(ts).astimezone().utcoffset()
+
+    def text(delta):
+        minutes = int(delta.total_seconds()) // 60
+        return f"{'-' if minutes < 0 else '+'}{abs(minutes) // 60:02}{abs(minutes) % 60:02}"
+
+    def part(ts, begin, old):
+        kind = "DAYLIGHT" if time.localtime(ts).tm_isdst > 0 else "STANDARD"
+        return [f"BEGIN:{kind}", f"DTSTART:{begin:%Y%m%dT%H%M%S}", f"TZOFFSETFROM:{text(old)}",
+                f"TZOFFSETTO:{text(offset(ts))}", f"END:{kind}"]
+
+    day = int(dt.datetime(dt.datetime.fromtimestamp(start).year, 1, 1).timestamp())
+    lines = ["BEGIN:VTIMEZONE", f"TZID:{name}", *part(day, dt.datetime(1970, 1, 1), offset(day))]
+    for _ in range(3653):
+        low, high = day, day + 86400
+        old = offset(low)
+        if offset(high) != old:
+            while high - low > 1:
+                middle = (low + high) // 2
+                low, high = (middle, high) if offset(middle) == old else (low, middle)
+            wall = dt.datetime.fromtimestamp(high, dt.timezone.utc) + old
+            lines += part(high, wall, old)
+        day += 86400
+    return lines + ["END:VTIMEZONE"]
+
+
+def ics(uid, appt, rev, files=(), part=0):
+    """Sự kiện cho lần báo thứ part trong ngày."""
     def esc(s):
         return (s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
                 .replace("\r", "").replace("\n", "\\n"))
@@ -510,10 +803,23 @@ def ics(uid, appt, rev, files=()):
             out, size = out + ch, size + n
         return out
 
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//lichhen//VI", "BEGIN:VEVENT",
-             f"UID:{uid}", f"DTSTAMP:{utc(time.time())}", f"SEQUENCE:{rev}",
-             f"DTSTART:{utc(appt['at'])}", f"DTEND:{utc(appt['at'] + 1800)}",
-             f"SUMMARY:{esc(appt['text'])}"]
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//lichhen//VI"]
+    if appt["repeat"]:
+        # Phải ghi giờ địa phương: "thứ 2 lúc 6:00" ở Việt Nam là chủ nhật theo giờ UTC.
+        start, zone = day_times(appt["start"], appt["times"])[part], timezone_name()
+        lines += vtimezone(zone, start)
+        times = [f"{name};TZID={zone}:{dt.datetime.fromtimestamp(t):%Y%m%dT%H%M%S}"
+                 for name, t in (("DTSTART", start), ("DTEND", start + 1800))]
+        rule = rule_parts(appt["repeat"])
+        if "UNTIL" in rule:
+            end = dt.datetime.strptime(rule["UNTIL"] + "235959", "%Y%m%d%H%M%S")
+            rule["UNTIL"] = utc(end.timestamp())
+        times.append("RRULE:" + ";".join(f"{k}={v}" for k, v in rule.items()))
+    else:
+        at = day_times(base_time(appt), appt["times"])[part]
+        times = [f"DTSTART:{utc(at)}", f"DTEND:{utc(at + 1800)}"]
+    lines += ["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{utc(time.time())}", f"SEQUENCE:{rev}",
+              *times, f"SUMMARY:{esc(appt['text'])}"]
     links = appt["link"].split()
     if links:
         lines.append(f"URL;VALUE=URI:{links[0]}")
@@ -521,7 +827,8 @@ def ics(uid, appt, rev, files=()):
     note = "\n\n".join(filter(None, ["\n".join(links), file_note(files)]))
     if note:
         lines.append(f"DESCRIPTION:{esc(note)}")
-    lines += [f["managed"] for f in files if f["managed"]]
+    if part == 0:  # iCloud cấp mã file riêng cho từng sự kiện
+        lines += [f["managed"] for f in files if f["managed"]]
     for minutes in sorted({0, appt["before"]}):
         lines += ["BEGIN:VALARM", f"UID:{uid}-{minutes}", "ACTION:DISPLAY",
                   f"DESCRIPTION:{esc(appt['text'])}",
@@ -602,22 +909,28 @@ def icloud_tick(store):
         return  # chưa kết nối: các thay đổi nằm chờ trong bảng event
     rejected = None
     for e in db.execute("SELECT * FROM event WHERE deleted=1 OR rev!=synced").fetchall():
-        url = f"{acc['calendar']}{e['uid']}.ics"
+        uids = [e["uid"] + (f"-{i + 1}" if i else "") for i in range(MAX_TIMES)]
         appt = db.execute("SELECT * FROM appt WHERE id=?", (e["appt_id"],)).fetchone()
         files = store.attachments(e["appt_id"])
+        parts = 0 if e["deleted"] or appt is None else 1 + len(appt["times"].split())
+        with db:
+            db.execute("UPDATE event SET parts=max(parts,?) WHERE uid=?", (parts, e["uid"]))
         try:
-            if e["deleted"] or appt is None:
+            for i in range(parts):
+                dav(acc, "PUT", f"{acc['calendar']}{uids[i]}.ics",
+                    ics(uids[i], appt, e["rev"], files, i),
+                    {"Content-Type": "text/calendar; charset=utf-8"})
+            for uid in uids[parts:max(e["parts"], parts)]:
                 try:
-                    dav(acc, "DELETE", url)
+                    dav(acc, "DELETE", f"{acc['calendar']}{uid}.ics")
                 except urllib.error.HTTPError as err:
                     if err.code not in (404, 410):
                         raise
+            if not parts:
                 with db:
                     # Nếu vừa được hoàn tác trong lúc gửi thì giữ lại để đồng bộ tiếp.
                     db.execute("DELETE FROM event WHERE uid=? AND rev=?", (e["uid"], e["rev"]))
                 continue
-            dav(acc, "PUT", url, ics(e["uid"], appt, e["rev"], files),
-                {"Content-Type": "text/calendar; charset=utf-8"})
         except urllib.error.HTTPError as err:
             if err.code == 401:
                 raise ValueError("iCloud từ chối mật khẩu. Hãy chạy lại: lichhen icloud") from None
@@ -629,7 +942,8 @@ def icloud_tick(store):
             rejected = err
             continue
         with db:
-            db.execute("UPDATE event SET synced=? WHERE uid=?", (e["rev"], e["uid"]))
+            db.execute("UPDATE event SET synced=?, parts=? WHERE uid=?",
+                       (e["rev"], parts, e["uid"]))
 
     if rejected:
         raise rejected
@@ -675,6 +989,7 @@ def error_text(e):
 
 def desktop_tick(store):
     now = time.time()
+    store.advance_repeats(now)
     rows = store.db.execute(
         "SELECT * FROM alert WHERE desktop_done=0 AND at<=? ORDER BY at",
         (now,)).fetchall()
@@ -743,16 +1058,26 @@ def ensure_daemon():
 
 # ---------------------------------------------------------------- dòng lệnh
 
+def series_text(repeat, times):
+    parts = [f"lặp lại: {repeat_text(repeat)}"] if repeat else []
+    parts += [f"báo thêm lúc {', '.join(times.split())}"] if times else []
+    return f"  ({'; '.join(parts)})" if parts else ""
+
+
 def cmd_add(args):
     store = Store()
-    at = parse_time(args.when)
+    at, repeat = first_time(parse_time(args.when), parse_repeat(args.repeat))
+    times = parse_times(args.times, at)
+    check_before(at, repeat, times, args.before)
     files = [find_file(f) for f in args.attach]
     link = clean_links(" ".join(args.link))
-    i = store.save(clean_text(args.text), at, args.before, link=link)
+    i = store.save(clean_text(args.text), at, args.before, link=link, repeat=repeat,
+                   times=times)
     for f in files:
         store.attach(i, f)
     ensure_daemon()
-    print(f"Đã thêm lịch hẹn {i}: {fmt(at)}  {args.text.strip()}")
+    print(f"Đã thêm lịch hẹn {i}: {fmt(at)}  {args.text.strip()}"
+          + series_text(repeat, times))
 
 
 def cmd_attach(args):
@@ -770,6 +1095,7 @@ def cmd_list(args):
     rows = [r for r in Store().appointments() if args.all or r["at"] > now]
     for r in rows:
         print(f"{r['id']:>4}  {fmt(r['at'])}  {r['text']}"
+              + series_text(r["repeat"], r["times"])
               + (f"  [{r['files']} file]" if r["files"] else ""))
     if not rows:
         print("Không có lịch hẹn nào.")
@@ -1266,7 +1592,6 @@ class LineEditor:
 
 # ---------------------------------------------------------------- giao diện terminal
 
-WEEKDAYS = ("T2", "T3", "T4", "T5", "T6", "T7", "CN")
 
 HELP = """\
 DI CHUYỂN (ba cột như yazi: nhóm ngày, lịch hẹn, file đính kèm)
@@ -1284,6 +1609,7 @@ LỊCH HẸN
   cc           sửa và viết lại nội dung
   Space        đánh dấu nhiều lịch hẹn
   dd           xóa (3dd: xóa 3 dòng; có đánh dấu thì xóa các dòng đó)
+               lịch lặp lại thì xóa mọi lần
   u            hoàn tác
 
 FILE ĐÍNH KÈM
@@ -1412,19 +1738,21 @@ def render_image(path, width, height):
 
 
 class Form:
-    LABELS = ("Nội dung", "Thời gian", "Nhắc trước", "Link")
+    LABELS = ("Nội dung", "Thời gian", "Báo thêm", "Lặp lại", "Nhắc trước", "Link")
     HINTS = ("", "15:30 | mai 8:00 | 28/12 9:00 | +30",
+             "trong ngày, ví dụ: 12:00 20:00 | 2 lần nữa cách 4h",
+             "để trống, hoặc: ngày | 2 tuần | T2 T4 T6 | tháng đến 30/6",
              "số phút, để trống nếu chỉ cần báo đúng giờ",
              "không bắt buộc, nhiều link thì cách nhau bằng dấu cách")
 
     def __init__(self, row=None, rewrite=False):
         self.row = row
-        values = ("", "", "", "")
+        values = ("",) * len(self.LABELS)
         if row:
-            values = (" ".join(row["text"].split()), fmt(row["at"]),
-                      str(row["before"] or ""), row["link"])
+            values = (" ".join(row["text"].split()), fmt(base_time(row)),
+                      row["times"], repeat_text(row["repeat"]), str(row["before"] or ""), row["link"])
         self.original = values
-        self.fields = [LineEditor(v, vietnamese=i == 0) for i, v in enumerate(values)]
+        self.fields = [LineEditor(v, vietnamese=i in (0, 2, 3)) for i, v in enumerate(values)]
         self.index = 0
         if not row or rewrite:
             self.fields[0].operate("c", "c", 1)
@@ -1450,21 +1778,36 @@ class Form:
     def when(self):
         text = self.fields[1].text
         if self.row and text == self.original[1]:
-            return self.row["at"]  # giữ nguyên giờ, kể cả khi đã qua
+            return base_time(self.row)  # giữ nguyên giờ, kể cả khi đã qua
         return parse_time(text)
 
+    def schedule(self):
+        """Trả về (giờ của lần đầu, quy tắc lặp)."""
+        return first_time(self.when(), parse_repeat(self.fields[3].text))
+
+    def times(self):
+        return parse_times(self.fields[2].text, self.when())
+
     def result(self):
-        """Trả về (nội dung, giờ, nhắc trước, link). Báo lỗi và nhảy tới ô sai."""
-        checks = (lambda s: clean_text(s), lambda s: self.when(), self.parse_before,
-                  clean_links)
+        """Trả về các giá trị để lưu. Báo lỗi và nhảy tới ô sai."""
+        def before():
+            at, repeat = self.schedule()
+            minutes = self.parse_before(self.fields[4].text)
+            check_before(at, repeat, self.times(), minutes)
+            return minutes
+
+        checks = (lambda: clean_text(self.fields[0].text), self.when, self.times,
+                  self.schedule, before, lambda: clean_links(self.fields[5].text))
         out = []
         for i, check in enumerate(checks):
             try:
-                out.append(check(self.fields[i].text))
+                out.append(check())
             except ValueError:
                 self.index = i
                 raise
-        return out
+        text, _, times, (at, repeat), minutes, link = out
+        return {"text": text, "at": at, "before": minutes, "link": link,
+                "repeat": repeat, "times": times}
 
     @staticmethod
     def parse_before(s):
@@ -1696,16 +2039,24 @@ class App:
         day = when.strftime("%d/%m" if same_year else "%d/%m/%Y")
         mark = "*" if r["id"] in self.marked else " "
         text = " ".join(r["text"].split())
+        if r["repeat"] or r["times"]:
+            text = "↻ " + text
         if width < 34:
             return f"{mark}{day} {text}", ""
         files = f" [{r['files']} file]" if r["files"] else ""
-        return (f"{mark}{WEEKDAYS[when.weekday()]} {day} {when:%H:%M}  {text}{files}",
+        return (f"{mark}{DAY_NAMES[when.weekday()]} {day} {when:%H:%M}  {text}{files}",
                 time_left(r["at"], now).replace("còn ", "") + " ")
 
     def detail_lines(self, r, files, width):
         when = dt.datetime.fromtimestamp(r["at"])
-        lines = [("", 0), (f"{WEEKDAYS[when.weekday()]} {fmt(r['at'])}, "
+        lines = [("", 0), (f"{DAY_NAMES[when.weekday()]} {fmt(r['at'])}, "
                            f"{time_left(r['at'], time.time())}", self.green)]
+        if r["times"]:
+            clocks = [f"{dt.datetime.fromtimestamp(base_time(r)):%H:%M}", *r["times"].split()]
+            text = f"{len(clocks)} lần trong ngày: {', '.join(clocks)}"
+            lines += [(line, 0) for line in wrap(text, width)]
+        if r["repeat"]:
+            lines.append((f"↻ Lặp lại: {repeat_text(r['repeat'])}", 0))
         if r["before"]:
             lines.append((f"Nhắc thêm trước {r['before']} phút", 0))
         if settings().get("icloud"):
@@ -1805,7 +2156,8 @@ class App:
             self.put(y + i, x, line, 0, width)
 
     def draw_form(self, height, width):
-        w, h = min(72, width), 12
+        gap = 2 if height >= 18 else 1  # terminal thấp thì bỏ các dòng gợi ý
+        w, h = min(72, width), 4 + len(Form.LABELS) * gap
         x, y = (width - w) // 2, max(0, (height - h) // 2 - 1)
         title = " Sửa lịch hẹn " if self.form.row else " Thêm lịch hẹn "
         self.put(y, x, "╭─" + title + "─" * (w - 4 - text_width(title)) + "─╮", self.cyan)
@@ -1814,7 +2166,7 @@ class App:
         self.put(y + h - 1, x, "╰" + "─" * (w - 2) + "╯", self.cyan)
         cursor = None
         for i, (label, field) in enumerate(zip(Form.LABELS, self.form.fields)):
-            row, active = y + 2 + i * 2, i == self.form.index
+            row, active = y + 2 + i * gap, i == self.form.index
             self.put(row, x + 2, label, self.cyan | curses.A_BOLD if active else 0)
             column = self.draw_editor(row, x + 14, w - 16, field, active)
             if active:
@@ -1824,11 +2176,30 @@ class App:
                     try:
                         at = self.form.when()
                         day = dt.datetime.fromtimestamp(at).weekday()
-                        note = f"{WEEKDAYS[day]} {fmt(at)}, {time_left(at, time.time())}"
+                        note = f"{DAY_NAMES[day]} {fmt(at)}, {time_left(at, time.time())}"
                         attr = self.green
                     except ValueError:
                         pass
-                self.put(row + 1, x + 14, note, attr, w - 16)
+                elif i == 2 and field.text.strip():
+                    try:
+                        clocks = [f"{dt.datetime.fromtimestamp(self.form.when()):%H:%M}",
+                                  *self.form.times().split()]
+                        note = f"{len(clocks)} lần trong ngày: {', '.join(clocks)}"
+                        attr = self.green
+                    except ValueError:
+                        pass
+                elif i == 3 and field.text.strip():
+                    try:
+                        times = list(itertools.islice(occurrences(*self.form.schedule()), 3))
+                        note = ", ".join(
+                            f"{DAY_NAMES[d.weekday()]} {d:%d/%m/%Y}"
+                            for d in map(dt.datetime.fromtimestamp, times))
+                        note += ", ..." if len(times) == 3 else ""
+                        attr = self.green
+                    except ValueError:
+                        pass
+                if gap == 2:
+                    self.put(row + 1, x + 14, note, attr, w - 16)
         return cursor
 
     def draw_editor(self, y, x, room, editor, active):
@@ -2007,7 +2378,7 @@ class App:
         if not self.search:
             return
 
-        def plain(s):
+        def folded(s):
             return unicodedata.normalize("NFC", s).casefold()
 
         level = self.level if self.level != GROUP_LEVEL else APPT_LEVEL
@@ -2015,7 +2386,7 @@ class App:
         first = 0 if include_current else 1
         for i in range(first, len(items) + first):
             index = (self.index[level] + i * step) % len(items)
-            if plain(self.search) in plain(items[index][key]):
+            if folded(self.search) in folded(items[index][key]):
                 self.level = level
                 self.go(index)
                 return
@@ -2135,16 +2506,17 @@ class App:
 
     def save_form(self):
         try:
-            text, at, before, link = self.form.result()
+            values = self.form.result()
         except ValueError as e:
             self.say(str(e), error=True)
             return
         old = self.form.row
-        appt_id = self.store.save(text, at, before, old["id"] if old else None, link=link)
+        appt_id = self.store.save(**values, appt_id=old["id"] if old else None)
         self.undo.append([("edit", old) if old else ("add", appt_id)])
         self.form = None
         self.level = APPT_LEVEL
         self.show(appt_id)
+        at = self.current()["at"]
         self.say(f"Đã sửa: {fmt(at)}" if old else f"Đã thêm: {fmt(at)}. Bấm A hoặc f để đính kèm file")
 
     def delete(self, count):
@@ -2236,8 +2608,10 @@ class App:
                 self.store.detach(value, undo=True)
             else:
                 old = {"appt_id" if kind == "edit" else "restore_id": value["id"]}
-                select = self.store.save(value["text"], value["at"], value["before"],
-                                         link=value["link"], **old)
+                select = self.store.save(value["text"], base_time(value), value["before"],
+                                         link=value["link"], repeat=value["repeat"],
+                                         times=value["times"],
+                                         start=value["start"], **old)
         if select:
             self.show(select)
         else:
@@ -2344,6 +2718,11 @@ def main():
     s.add_argument("when", help="15:30, '28/12 9:00', 'mai 8:00', +30")
     s.add_argument("--before", type=int, default=0, metavar="MINUTES",
                    help="nhắc thêm một lần trước giờ hẹn")
+    s.add_argument("--times", default="", metavar="TIMES",
+                   help="báo thêm trong ngày: '12:00 20:00' hoặc '2 lần cách 4h'")
+    s.add_argument("--repeat", default="", metavar="RULE",
+                   help="lặp lại: ngày, tuần, '2 tuần', 'T2 T4 T6', tháng, năm, "
+                        "'tuần đến 30/6'")
     s.add_argument("--link", action="append", default=[], metavar="URL",
                    help="kèm link, dùng được nhiều lần")
     s.add_argument("--attach", action="append", default=[], metavar="FILE",

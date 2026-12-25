@@ -148,12 +148,14 @@ Mỗi lịch hẹn được tối đa 20 file, tổng cộng 19 MB. [Giới hạ
 
 ### Thêm và sửa
 
-Bấm `a` để thêm. Có bốn ô:
+Bấm `a` để thêm. Có sáu ô:
 
 1. **Nội dung**
 2. **Thời gian**, ví dụ `15:30` hoặc `mai 8:00`. Ngày giờ mà chương trình hiểu được hiện ngay bên dưới.
-3. **Nhắc trước**, số phút muốn được nhắc thêm trước giờ hẹn. Để trống nếu chỉ cần báo đúng giờ.
-4. **Link**, không bắt buộc. Nhiều link thì cách nhau bằng dấu cách.
+3. **Báo thêm**, các giờ báo thêm trong cùng ngày, ví dụ `12:00 20:00` hoặc `2 lần nữa cách 4h`. Để trống nếu chỉ báo một lần.
+4. **Lặp lại**, ví dụ `ngày`, `tuần` hoặc `T2 T4 T6`. Để trống nếu không lặp. Xem [Lịch lặp lại](#lịch-lặp-lại).
+5. **Nhắc trước**, số phút muốn được nhắc thêm trước giờ hẹn. Để trống nếu chỉ cần báo đúng giờ.
+6. **Link**, không bắt buộc. Nhiều link thì cách nhau bằng dấu cách.
 
 Khi thêm, bạn ở sẵn chế độ insert: gõ xong một ô thì bấm `Enter` để sang ô kế, bấm `Enter` ở ô cuối để lưu. Khi sửa, bạn bắt đầu ở chế độ normal.
 
@@ -173,6 +175,29 @@ Khi thêm, bạn ở sẵn chế độ insert: gõ xong một ô thì bấm `Ent
 
 Trong chế độ insert, `Esc` về chế độ normal, `Tab` sang ô kế, `Ctrl-w` xóa một từ và `Ctrl-u` xóa tới đầu dòng.
 
+### Lịch lặp lại
+
+Ghi vào ô **Lặp lại**, có dấu hay không dấu đều được. Ba ngày đầu tiên hiện ngay bên dưới để bạn kiểm tra.
+
+| Cách ghi | Ý nghĩa |
+|---|---|
+| `ngày` | Hằng ngày |
+| `tuần` | Hằng tuần, vào đúng thứ của lần đầu |
+| `2 tuần` | Hai tuần một lần. Dùng được với ngày, tuần, tháng và năm |
+| `T2 T4 T6` hoặc `T2-T6` | Các thứ trong tuần, `CN` là chủ nhật |
+| `tháng` | Hằng tháng, vào đúng ngày của lần đầu |
+| `tháng ngày cuối` | Ngày cuối của mỗi tháng |
+| `năm` | Hằng năm |
+| `tuần đến 30/6` | Lặp tới hết ngày 30/6 |
+
+**Nhiều lần trong một ngày:** ghi giờ đầu tiên ở ô **Thời gian** và các giờ còn lại ở ô **Báo thêm**. Ví dụ uống thuốc ba lần mỗi ngày: Thời gian `8:00`, Báo thêm `12:00 20:00`, Lặp lại `ngày`. Nếu các lần cách đều nhau, ghi `2 lần nữa cách 4h`.
+
+- Danh sách chỉ hiện lần kế tiếp, có dấu `↻`. Qua giờ đó, lịch tự chuyển sang lần sau.
+- Sửa hoặc xóa có tác dụng với mọi lần. Chưa có cách bỏ qua riêng một lần.
+- Lịch hằng tháng vào ngày 29 hoặc 30 bỏ qua tháng không có ngày đó. Lịch vào ngày 31 báo vào ngày cuối của mỗi tháng.
+- Trên iPhone, mỗi giờ báo trong ngày là một sự kiện riêng. Ảnh và file gốc chỉ nằm ở sự kiện đầu tiên trong ngày.
+- Nếu máy Linux tắt qua nhiều lần, khi mở lại chỉ báo lần đã lỡ gần nhất.
+
 ### Dùng lệnh
 
 ```bash
@@ -180,6 +205,8 @@ lichhen add "Họp nhóm" "15:30"
 lichhen add "Khám răng" "28/12 9:00" --before 30   # nhắc thêm trước 30 phút
 lichhen add "Nộp hồ sơ" "mai 9:00" --attach ~/form.txt --attach ~/photo.jpg
 lichhen add "Họp nhóm" "mai 14:00" --link https://meet.example.com/abc
+lichhen add "Học đàn" "19:00" --repeat "T2 T5"        # lặp lại mỗi thứ 2 và thứ 5
+lichhen add "Uống thuốc" "8:00" --times "12:00 20:00" --repeat ngày
 lichhen attach 3 ~/photo.jpg                       # đính kèm vào lịch số 3
 lichhen list                                       # các lịch sắp tới
 lichhen list --all                                 # gồm cả lịch đã qua
@@ -212,7 +239,7 @@ Sau đó nạp lại cấu hình bằng `i3-msg reload`.
 | Lệnh | Tác dụng |
 |---|---|
 | `lichhen` | Mở danh sách lịch hẹn |
-| `lichhen add NỘI_DUNG THỜI_GIAN [--before PHÚT] [--link URL] [--attach FILE]` | Thêm lịch hẹn |
+| `lichhen add NỘI_DUNG THỜI_GIAN [--times GIỜ] [--repeat LẶP] [--before PHÚT] [--link URL] [--attach FILE]` | Thêm lịch hẹn |
 | `lichhen attach SỐ FILE...` | Đính kèm file |
 | `lichhen list [--all]` | Xem danh sách |
 | `lichhen delete SỐ` | Xóa lịch hẹn |
@@ -229,7 +256,6 @@ Sau đó nạp lại cấu hình bằng `i3-msg reload`.
 - **Đồng bộ chỉ theo một chiều, từ Linux sang iPhone.** Lịch bạn thêm hoặc sửa trên iPhone không hiện trên Linux.
 - **Máy Linux cần có mạng khi bạn thêm, sửa hoặc xóa lịch.** Nếu mất mạng, thay đổi được giữ lại và tự gửi khi có mạng.
 - **Nếu máy Linux tắt lúc đến giờ,** lần đăng nhập sau máy sẽ báo "Đã lỡ lịch hẹn".
-- Chưa có lịch lặp lại, ví dụ hằng tuần.
 
 ## Xử lý sự cố
 
