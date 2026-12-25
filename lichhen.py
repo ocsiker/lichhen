@@ -4,6 +4,7 @@
 Cài đặt:         python3 lichhen.py install
 Kết nối iPhone:  lichhen icloud        (ngắt: lichhen icloud --off)
 Mở danh sách:    lichhen               (dùng phím vim, bấm ? để xem)
+Mở ô thêm:       lichhen add           (gọi từ rofi thì tự mở terminal)
 Thêm nhanh:      lichhen add "Họp nhóm" "15:30"
                  lichhen add "Khám răng" "28/12 9:00" --before 30
 Lặp lại:         lichhen add "Học đàn" "19:00" --repeat "T2 T4 T6"
@@ -1069,6 +1070,49 @@ def ensure_daemon():
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+# ---------------------------------------------------------------- gọi từ rofi, i3
+
+def in_terminal():
+    try:
+        os.tcgetpgrp(0)  # báo lỗi nếu stdin không phải terminal đang điều khiển mình
+    except OSError:
+        return False
+    return sys.stdout.isatty()
+
+
+def from_launcher():
+    """Được gọi từ rofi, dmenu hoặc phím tắt của i3, không có terminal để hiện chữ."""
+    return (not in_terminal() and not sys.stdout.isatty()
+            and bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")))
+
+
+def show_message(text):
+    if shutil.which("notify-send"):
+        body = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        subprocess.run(["notify-send", "-a", "Lịch hẹn", "--", "Lịch hẹn", body],
+                       timeout=10, capture_output=True)
+
+
+def terminal_command():
+    """Lệnh mở terminal, ưu tiên biến TERMINAL rồi tới terminal mặc định của Debian."""
+    choices = [shlex.split(os.environ.get("TERMINAL", ""))]
+    choices += [[name] for name in (
+        "x-terminal-emulator", "kitty", "ghostty", "alacritty", "wezterm", "foot",
+        "gnome-terminal", "xfce4-terminal", "konsole", "terminator", "urxvt", "st", "xterm")]
+    for command in choices:
+        if command and shutil.which(command[0]):
+            name = os.path.basename(command[0])
+            flag = {"gnome-terminal": "--", "xfce4-terminal": "-x", "terminator": "-x"}
+            return [*command, flag.get(name, "-e")]
+    raise ValueError("Không tìm thấy terminal. Hãy đặt biến TERMINAL, ví dụ TERMINAL=kitty")
+
+
+def open_terminal():
+    subprocess.Popen([*terminal_command(), sys.executable, os.path.abspath(__file__), "add"],
+                     start_new_session=True, stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 # ---------------------------------------------------------------- dòng lệnh
 
 def series_text(repeat, times):
@@ -1078,6 +1122,11 @@ def series_text(repeat, times):
 
 
 def cmd_add(args):
+    if args.text is None:
+        cmd_ui(args, adding=True)
+        return
+    if args.when is None:
+        raise ValueError('Thiếu giờ hẹn. Ví dụ: lichhen add "Họp nhóm" "15:30"')
     store = Store()
     at, repeat = first_time(parse_time(args.when), parse_repeat(args.repeat))
     times = parse_times(args.times, at)
@@ -1089,8 +1138,10 @@ def cmd_add(args):
     for f in files:
         store.attach(i, f)
     ensure_daemon()
-    print(f"Đã thêm lịch hẹn {i}: {fmt(at)}  {args.text.strip()}"
-          + series_text(repeat, times))
+    done = f"Đã thêm lịch hẹn {i}: {fmt(at)}  {args.text.strip()}" + series_text(repeat, times)
+    print(done)
+    if from_launcher():
+        show_message(done)
 
 
 def cmd_attach(args):
@@ -1197,7 +1248,7 @@ def cmd_install(_args):
                         f'Exec="{INSTALLED}"{command}\n'
                         f"Icon=appointment-new\nTerminal={terminal}\n{extra}")
 
-    desktop_entry(LAUNCHER, "", "true", "Categories=Office;Calendar;\n")
+    desktop_entry(LAUNCHER, "", "false", "Categories=Office;Calendar;\n")
     desktop_entry(AUTOSTART, " daemon", "false")
 
     cfg = i3_config()
@@ -1844,7 +1895,7 @@ GROUP_LEVEL, APPT_LEVEL, FILE_LEVEL = range(3)
 
 
 class App:
-    def __init__(self, screen):
+    def __init__(self, screen, adding=False):
         self.screen = screen
         self.store = Store()
         self.level = APPT_LEVEL
@@ -1854,7 +1905,7 @@ class App:
         self.marked = set()
         self.pending = ""
         self.message, self.is_error = "", False
-        self.form = None
+        self.form = Form() if adding else None
         self.prompt = None  # LineEditor cho lệnh ":", tìm "/" và đường dẫn file
         self.prompt_kind = ""
         self.search = ""
@@ -2700,15 +2751,18 @@ def use_utf8():
     raise ValueError("Máy chưa có ngôn ngữ UTF-8. Hãy chạy: sudo locale-gen en_US.UTF-8")
 
 
-def cmd_ui(_args):
-    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+def cmd_ui(_args, adding=False):
+    if not in_terminal():
+        if from_launcher():
+            open_terminal()
+            return
         raise ValueError("Hãy chạy lichhen trong terminal")
     ensure_daemon()
     use_utf8()
     LineEditor.telex_on = settings().get("telex", True)
     os.environ.setdefault("ESCDELAY", "25")  # phím Esc có tác dụng ngay
     try:
-        curses.wrapper(lambda screen: App(screen).run())
+        curses.wrapper(lambda screen: App(screen, adding).run())
     finally:
         if os.environ.get("TERM") != "linux":
             sys.stdout.write("\033[0 q")
@@ -2726,9 +2780,9 @@ def main():
         s.set_defaults(func=func)
         return s
 
-    s = add("add", cmd_add, "thêm lịch hẹn")
-    s.add_argument("text")
-    s.add_argument("when", help="15:30, '28/12 9:00', 'mai 8:00', +30")
+    s = add("add", cmd_add, "thêm lịch hẹn, không ghi gì thêm thì mở ô nhập")
+    s.add_argument("text", nargs="?")
+    s.add_argument("when", nargs="?", help="15:30, '28/12 9:00', 'mai 8:00', +30")
     s.add_argument("--before", type=int, default=0, metavar="MINUTES",
                    help="nhắc thêm một lần trước giờ hẹn")
     s.add_argument("--times", default="", metavar="TIMES",
@@ -2759,6 +2813,8 @@ def main():
     try:
         args.func(args)
     except (ValueError, OSError, subprocess.CalledProcessError) as e:
+        if from_launcher():
+            show_message(f"Lỗi: {e}")
         sys.exit(f"Lỗi: {e}")
 
 
