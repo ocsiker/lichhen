@@ -988,7 +988,7 @@ class LineEditor:
     """Một dòng chữ có chế độ normal và insert như vim."""
 
     register = ""  # dùng chung giữa các ô
-    telex_on = True  # Ctrl-t để bật tắt, dùng chung giữa các ô
+    telex_on = True  # Ctrl-n để bật tắt, dùng chung giữa các ô
 
     def __init__(self, text="", insert=False, vietnamese=False):
         self.vietnamese = vietnamese  # ô này có cần gõ tiếng Việt không
@@ -1245,7 +1245,8 @@ DI CHUYỂN (ba cột như yazi: nhóm ngày, lịch hẹn, file đính kèm)
   /  n  N      tìm, kết quả kế tiếp, kết quả trước
 
 LỊCH HẸN
-  o            thêm lịch hẹn
+  a            thêm lịch hẹn
+  o            xem toàn bộ lịch hẹn, gồm nội dung các file text
   i  Enter     sửa lịch hẹn
   cc           sửa và viết lại nội dung
   Space        đánh dấu nhiều lịch hẹn
@@ -1253,10 +1254,10 @@ LỊCH HẸN
   u            hoàn tác
 
 FILE ĐÍNH KÈM
-  a            đính kèm file, Tab để điền nốt đường dẫn
   A            chọn file bằng yazi
+  f            đính kèm file theo đường dẫn, Tab để điền nốt
   l            vào danh sách file của lịch hẹn
-  Enter        mở file bằng ứng dụng mặc định (khi đang ở cột file)
+  o  Enter     mở file bằng ứng dụng mặc định (khi đang ở cột file)
   dd           gỡ file (khi đang ở cột file)
 
 KHÁC
@@ -1266,7 +1267,7 @@ KHÁC
 KHI THÊM HOẶC SỬA LỊCH HẸN
   Esc          về chế độ normal
   i a I A      vào chế độ insert
-  Ctrl-t       bật, tắt gõ tiếng Việt kiểu Telex
+  Ctrl-n       bật, tắt gõ tiếng Việt kiểu Telex
   h l w b e 0 ^ $ f t F T ; ,   di chuyển
   d c y        kết hợp với phép di chuyển: dw, c$, ciw, dt,
   x D C s S r p P u             như trong vim
@@ -1465,6 +1466,7 @@ class App:
         self.prompt_kind = ""
         self.search = ""
         self.show_help, self.help_top = False, 0
+        self.view_id, self.view_top, self.view_last = None, 0, 0  # đang xem toàn màn hình
         self.preview_top, self.preview_key = 0, None
         self.image, self.shown_image = None, None  # ảnh cần hiện, ảnh đang hiện
         self.cache = {}
@@ -1550,6 +1552,8 @@ class App:
             for y, line in enumerate(HELP.splitlines()[self.help_top:self.help_top + height - 1]):
                 self.put(y, 1, line, 0 if line.startswith(" ") else self.cyan | curses.A_BOLD)
             self.put(height - 1, 0, "j k cuộn, q đóng", curses.A_DIM)
+        elif self.view_id and not self.form:
+            self.draw_view(height, width)
         else:
             self.draw_header(width)
             self.draw_columns(height, width)
@@ -1624,7 +1628,7 @@ class App:
         self.top[level] = max(selected - height + 1, min(self.top[level], selected))
         self.top[level] = max(0, min(self.top[level], len(items) - height))
         if not items:
-            empty = "Chưa có file." if level == FILE_LEVEL else "Trống. Bấm o để thêm."
+            empty = "Chưa có file." if level == FILE_LEVEL else "Trống. Bấm a để thêm."
             self.put(y, x + 1, empty, curses.A_DIM, width - 1)
         now = time.time()
         for line, item in enumerate(items[self.top[level]:self.top[level] + height]):
@@ -1661,30 +1665,62 @@ class App:
         return (f"{mark}{WEEKDAYS[when.weekday()]} {day} {when:%H:%M}  {text}{files}",
                 time_left(r["at"], now).replace("còn ", "") + " ")
 
-    def draw_details(self, y, x, height, width):
-        r = self.current()
-        if not r or width < 4:
-            return
+    def detail_lines(self, r, files, width):
         when = dt.datetime.fromtimestamp(r["at"])
-        lines = [(s, curses.A_BOLD) for s in wrap(r["text"], width)[:max(height // 3, 1)]]
-        lines += [("", 0), (f"{WEEKDAYS[when.weekday()]} {fmt(r['at'])}, "
-                            f"{time_left(r['at'], time.time())}", self.green)]
+        lines = [("", 0), (f"{WEEKDAYS[when.weekday()]} {fmt(r['at'])}, "
+                           f"{time_left(r['at'], time.time())}", self.green)]
         if r["before"]:
             lines.append((f"Nhắc thêm trước {r['before']} phút", 0))
         if settings().get("icloud"):
             synced = self.store.is_synced(r["id"])
             lines.append(("Đã đồng bộ với iPhone" if synced else "Đang chờ đồng bộ với iPhone",
                           curses.A_DIM))
-        if self.files:
-            lines += [("", 0), (f"File đính kèm ({len(self.files)})", self.cyan)]
-            for f in self.files[:5]:
+        if files:
+            lines += [("", 0), (f"File đính kèm ({r['files']})", self.cyan)]
+            for f in files:
                 lines.append((f"  {f['name']}  {size_text(f['size'])}{self.file_state(f)}", 0))
+        return lines
+
+    def draw_details(self, y, x, height, width):
+        r = self.current()
+        if not r or width < 4:
+            return
+        lines = [(s, curses.A_BOLD) for s in wrap(r["text"], width)[:max(height // 3, 1)]]
+        lines += self.detail_lines(r, self.files[:5], width)
         for i, (s, attr) in enumerate(lines[:height]):
             self.put(y + i, x, s, attr, width)
         used = len(lines) + 1
         if self.files and height - used >= 4:
             self.put(y + used - 1, x, "─" * width, curses.A_DIM, width)
             self.draw_preview(self.files[0], y + used, x, height - used, width, brief=True)
+
+    def draw_view(self, height, width):
+        """Xem một lịch hẹn trên cả màn hình, kèm nội dung các file text."""
+        r = next((r for r in self.all_rows if r["id"] == self.view_id), None)
+        if r is None:
+            self.view_id = None
+            return
+        room = max(min(width - 4, 100), 4)
+        files = self.store.attachments(r["id"])
+        lines = [(s, curses.A_BOLD) for s in wrap(r["text"], room)]
+        lines += self.detail_lines(r, files, room)
+        for f in files:
+            if f["type"] != "text/plain":
+                continue
+            key = (str(FILES / f["path"]), room)
+            if key not in self.cache:
+                self.cache[key] = wrap(read_text(key[0], 65536) or "", room)
+            title = f"── {f['name']} "
+            lines += [("", 0), (title + "─" * (room - text_width(title)), self.cyan)]
+            lines += [(line, 0) for line in self.cache[key]]
+        rows = max(height - 2, 1)
+        self.view_last = max(0, len(lines) - rows)
+        self.view_top = max(0, min(self.view_top, self.view_last))
+        for y, (s, attr) in enumerate(lines[self.view_top:self.view_top + rows]):
+            self.put(y, 2, s, attr, room)
+        more = "" if not self.view_last else "  j k cuộn"
+        self.put(height - 1, 0, " XEM ", self.cyan | curses.A_REVERSE | curses.A_BOLD)
+        self.put(height - 1, 6, f"q quay lại  i sửa  l xem file{more}", curses.A_DIM)
 
     @staticmethod
     def file_state(f):
@@ -1764,7 +1800,7 @@ class App:
         self.put(y, x, editor.text[start:], 0, room)
         return x + text_width(editor.text[start:editor.pos])
 
-    PROMPTS = {"a": "Đính kèm file: ", ":": ":", "/": "/"}
+    PROMPTS = {"f": "Đính kèm file: ", ":": ":", "/": "/"}
 
     def draw_status(self, height, width):
         problems = [f"{name}: {self.store.get_status(key)}" for key, name in
@@ -1785,16 +1821,16 @@ class App:
         color = {"INSERT": self.green, "SELECT": self.yellow, "NORMAL": self.blue}[mode]
         self.put(y, 0, f" {mode} ", color | curses.A_REVERSE | curses.A_BOLD)
         if field:
-            hint = ("Enter ô kế tiếp, Esc về normal, Ctrl-t tắt Telex"
+            hint = ("Enter ô kế tiếp, Esc về normal, Ctrl-n tắt Telex"
                     if field.insert and field.vietnamese and LineEditor.telex_on else
-                    "Enter ô kế tiếp, Esc về normal, Ctrl-t bật Telex"
+                    "Enter ô kế tiếp, Esc về normal, Ctrl-n bật Telex"
                     if field.insert and field.vietnamese else
                     "Enter ô kế tiếp, Esc về normal" if field.insert else
                     "Enter lưu, i nhập, j k đổi ô, q đóng")
         elif self.level == FILE_LEVEL:
-            hint = "h quay lại  Enter mở  a đính kèm  dd gỡ  J K cuộn  ? trợ giúp"
+            hint = "h quay lại  o mở  A chọn bằng yazi  f đính kèm  dd gỡ  J K cuộn  ? trợ giúp"
         else:
-            hint = "o thêm  i sửa  a đính kèm  dd xóa  u hoàn tác  / tìm  ? trợ giúp  q thoát"
+            hint = "a thêm  o xem  i sửa  A đính kèm  dd xóa  u hoàn tác  / tìm  ? trợ giúp  q thoát"
         total = len(self.items(self.level))
         right = f" {self.index[self.level] + 1 if total else 0}/{total} "
         pending = field.pending or self.pending if field else self.pending
@@ -1818,7 +1854,10 @@ class App:
                 self.help_top = max(0, min(self.help_top + (1 if k == "j" else -1), last))
             return
         self.say("")
-        if k == "\x14" and (self.prompt or self.form):  # Ctrl-t
+        if self.view_id and not self.form:
+            self.view_key(k)
+            return
+        if k == "\x0e" and (self.prompt or self.form):  # Ctrl-n
             LineEditor.telex_on = not LineEditor.telex_on
             save_settings({**settings(), "telex": LineEditor.telex_on})
             self.say("Đã bật gõ Telex" if LineEditor.telex_on else "Đã tắt gõ Telex")
@@ -1829,6 +1868,23 @@ class App:
         else:
             self.list_key(k)
 
+    def view_key(self, k):
+        half = max((self.screen.getmaxyx()[0] - 2) // 2, 1)
+        moves = {"j": self.view_top + 1, "k": self.view_top - 1, "g": 0, "G": self.view_last,
+                 "\x04": self.view_top + half, "\x15": self.view_top - half}
+        if k in moves:
+            self.view_top = max(0, min(moves[k], self.view_last))
+        elif k in ("q", "h", "o", ESC, *ENTER):
+            self.view_id = None
+        elif k in ("i", "l"):
+            self.level = APPT_LEVEL
+            self.show(self.view_id)
+            self.view_id = None
+            if k == "i":
+                self.form = Form(self.current())
+            elif self.files:
+                self.level = FILE_LEVEL
+
     def open_prompt(self, kind):
         self.prompt_kind = kind
         self.prompt = LineEditor(insert=True, vietnamese=kind == "/")
@@ -1837,14 +1893,14 @@ class App:
         if k == ESC or (k in BACKSPACE and not self.prompt.text):
             self.prompt = None
         elif k == "\t":
-            if self.prompt_kind == "a":
+            if self.prompt_kind == "f":
                 self.complete_path()
         elif k in ENTER:
             kind, text, self.prompt = self.prompt_kind, self.prompt.text.strip(), None
             if kind == "/":
                 self.search = text or self.search
                 self.find_next(1, include_current=True)
-            elif kind == "a":
+            elif kind == "f":
                 if text:
                     self.attach([text])
             else:
@@ -1948,15 +2004,20 @@ class App:
             if self.level == GROUP_LEVEL or (self.level == APPT_LEVEL and self.files):
                 self.level += 1
             elif self.level == APPT_LEVEL and self.rows:
-                self.say("Lịch hẹn này chưa có file. Bấm a để đính kèm")
+                self.say("Lịch hẹn này chưa có file. Bấm A hoặc f để đính kèm")
         elif cmd in ("J", "K"):
             self.preview_top = max(0, self.preview_top + (5 if cmd == "J" else -5) * count)
         elif cmd in ("/", ":"):
             self.open_prompt(cmd)
         elif cmd in ("n", "N"):
             self.find_next(1 if cmd == "n" else -1)
-        elif cmd in ("o", "O"):
+        elif cmd == "a":
             self.form = Form()
+        elif cmd == "o":
+            if self.level == FILE_LEVEL:
+                self.open_file()
+            elif self.current():
+                self.view_id, self.view_top = self.current()["id"], 0
         elif cmd in ENTER and self.level == GROUP_LEVEL:
             self.level = APPT_LEVEL
         elif cmd in ENTER and self.level == FILE_LEVEL:
@@ -1972,9 +2033,9 @@ class App:
                 self.detach(count)
             elif self.level == APPT_LEVEL:
                 self.delete(count)
-        elif cmd == "a":
+        elif cmd == "f":
             if self.current():
-                self.open_prompt("a")
+                self.open_prompt("f")
             else:
                 self.say("Hãy thêm lịch hẹn trước", error=True)
         elif cmd == "A":
@@ -2042,7 +2103,7 @@ class App:
         self.form = None
         self.level = APPT_LEVEL
         self.show(appt_id)
-        self.say(f"Đã sửa: {fmt(at)}" if old else f"Đã thêm: {fmt(at)}. Bấm a để đính kèm file")
+        self.say(f"Đã sửa: {fmt(at)}" if old else f"Đã thêm: {fmt(at)}. Bấm A hoặc f để đính kèm file")
 
     def delete(self, count):
         if self.marked:
@@ -2077,7 +2138,7 @@ class App:
             self.say("Hãy thêm lịch hẹn trước", error=True)
             return
         if not shutil.which("yazi"):
-            self.say("Máy chưa cài yazi. Bấm a để nhập đường dẫn", error=True)
+            self.say("Máy chưa cài yazi. Bấm f để nhập đường dẫn", error=True)
             return
         with tempfile.TemporaryDirectory() as folder:
             chosen = Path(folder) / "chosen"

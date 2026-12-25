@@ -20,7 +20,7 @@ Nhập lịch hẹn trên Linux, nhận thông báo trên cả Linux và iPhone.
                   │                                     │ ──────────────────────────────
                   │                                     │ Mang theo CMND và sổ khám.
 
- NORMAL  o thêm  i sửa  a đính kèm  dd xóa  u hoàn tác  / tìm  ? trợ giúp  2/3
+ NORMAL  a thêm  o xem  i sửa  A đính kèm  dd xóa  u hoàn tác  ? trợ giúp  2/3
 ```
 
 ## Yêu cầu
@@ -108,13 +108,14 @@ Có ba cấp, đi qua lại bằng `h` và `l` như trong yazi: **nhóm ngày**,
 | `Ctrl-d` `Ctrl-u` | Nửa trang xuống, lên |
 | `J` `K` | Cuộn phần xem trước |
 | `/` rồi `n` `N` | Tìm, kết quả kế tiếp, kết quả trước |
-| `o` | Thêm lịch hẹn |
+| `a` | Thêm lịch hẹn |
+| `o` | Xem toàn bộ lịch hẹn, gồm nội dung các file text. `j` `k` cuộn, `q` quay lại |
 | `i` hoặc `Enter` | Sửa lịch hẹn |
 | `cc` | Sửa và viết lại nội dung |
 | `Space` | Đánh dấu nhiều lịch hẹn, `Esc` để bỏ đánh dấu |
 | `dd` | Xóa. `3dd` xóa 3 dòng. Nếu có đánh dấu thì xóa các lịch hẹn đó |
-| `a` | Đính kèm file |
 | `A` | Chọn file đính kèm bằng yazi |
+| `f` | Đính kèm file theo đường dẫn |
 | `u` | Hoàn tác thêm, sửa, xóa, đính kèm và gỡ file |
 | `T` | Thử thông báo |
 | `q` `:q` `ZZ` | Thoát |
@@ -123,12 +124,12 @@ Lịch đã qua nằm trong nhóm **Đã qua**. Phím `u` chỉ hoàn tác đư�
 
 ### File đính kèm
 
-Chọn một lịch hẹn rồi bấm `a`, gõ đường dẫn và bấm `Enter`. Phím `Tab` điền nốt tên file. Nếu máy có yazi, bấm `A` để chọn file bằng yazi, chọn được nhiều file một lúc.
+Chọn một lịch hẹn rồi bấm `A` để chọn file bằng yazi, chọn được nhiều file một lúc. Nếu máy không có yazi, bấm `f`, gõ đường dẫn và bấm `Enter`. Phím `Tab` điền nốt tên file.
 
 Bấm `l` để vào danh sách file của lịch hẹn. Ở đó:
 
 - cột phải hiện nội dung file text hoặc ảnh;
-- `Enter` mở file bằng ứng dụng mặc định;
+- `o` hoặc `Enter` mở file bằng ứng dụng mặc định;
 - `dd` gỡ file, `u` để lấy lại.
 
 Chương trình giữ một bản sao riêng của file. Bạn sửa hoặc xóa file gốc thì bản đính kèm không đổi.
@@ -144,7 +145,7 @@ Mỗi lịch hẹn được tối đa 20 file, tổng cộng 19 MB. [Giới hạ
 
 ### Thêm và sửa
 
-Bấm `o` để thêm. Có ba ô:
+Bấm `a` để thêm. Có ba ô:
 
 1. **Nội dung**
 2. **Thời gian**, ví dụ `15:30` hoặc `mai 8:00`. Ngày giờ mà chương trình hiểu được hiện ngay bên dưới.
@@ -164,7 +165,7 @@ Khi thêm, bạn ở sẵn chế độ insert: gõ xong một ô thì bấm `Ent
 | `q` `:q` | Đóng nếu chưa sửa gì |
 | `:q!` `ZQ` | Đóng và bỏ thay đổi |
 
-**Gõ tiếng Việt:** ô Nội dung và ô tìm kiếm có sẵn kiểu gõ Telex, không cần cài bộ gõ. Ví dụ `Khams rawng` thành "Khám răng". Bấm `Ctrl-t` để tắt khi gõ tiếng Anh hoặc khi bạn dùng bộ gõ riêng như ibus hay fcitx; chương trình nhớ lựa chọn này. Để lấy lại chữ cái đã thành dấu, gõ phím đó thêm một lần, ví dụ `tess` thành "tes".
+**Gõ tiếng Việt:** ô Nội dung và ô tìm kiếm có sẵn kiểu gõ Telex, không cần cài bộ gõ. Ví dụ `Khams rawng` thành "Khám răng". Bấm `Ctrl-n` để tắt khi gõ tiếng Anh hoặc khi bạn dùng bộ gõ riêng như ibus hay fcitx; chương trình nhớ lựa chọn này. Để lấy lại chữ cái đã thành dấu, gõ phím đó thêm một lần, ví dụ `tess` thành "tes".
 
 Trong chế độ insert, `Esc` về chế độ normal, `Tab` sang ô kế, `Ctrl-w` xóa một từ và `Ctrl-u` xóa tới đầu dòng.
 
@@ -247,7 +248,7 @@ iCloud đã không nhận file đó. Lý do hiện ở đầu phần xem trướ
 
 **Không gõ được tiếng Việt**
 
-Bấm `Ctrl-t` khi đang nhập nội dung để bật kiểu gõ Telex có sẵn. Nếu chữ bị nhân đôi hoặc sai dấu vì máy cũng đang bật bộ gõ, hãy tắt một trong hai.
+Bấm `Ctrl-n` khi đang nhập nội dung để bật kiểu gõ Telex có sẵn. Nếu chữ bị nhân đôi hoặc sai dấu vì máy cũng đang bật bộ gõ, hãy tắt một trong hai.
 
 **Linux không hiện thông báo**
 
