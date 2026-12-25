@@ -1,1 +1,301 @@
-# lichhen
+# Lịch hẹn (lichhen)
+
+Nhập lịch hẹn trên Linux, nhận thông báo trên cả Linux và iPhone.
+
+- **Giao diện:** chạy trong terminal, ba cột như yazi, điều khiển bằng phím vim.
+- **File đính kèm:** gắn được file text, ảnh và các loại file khác vào lịch hẹn.
+- **Trên Linux:** một tiến trình nhỏ chạy nền và hiện thông báo khi đến giờ.
+- **Trên iPhone:** lịch hẹn được lưu vào Lịch iCloud. iPhone tự báo khi đến giờ, kể cả lúc mất mạng hoặc máy Linux đã tắt, miễn là lịch hẹn đã kịp đồng bộ về iPhone.
+
+```
+ Lịch hẹn  / Sắp tới                                             iPhone: iCloud
+
+ Sắp tới        3 │ T6 25/12 21:30  Gọi khách   30 phút │ Khám răng
+ Hôm nay        1 │ T7 26/12 09:00  Khám răng    13 giờ │
+ Ngày mai       1 │ T2 28/12 23:00  Họp nhóm     3 ngày │ T7 26/12/2026 09:00, còn 13 giờ
+ 7 ngày tới     3 │                                     │ Nhắc thêm trước 30 phút
+ Sau đó         0 │                                     │
+ Đã qua         0 │                                     │ File đính kèm (1)
+                  │                                     │   note.txt  53 B  (đã gửi)
+                  │                                     │ ──────────────────────────────
+                  │                                     │ Mang theo CMND và sổ khám.
+
+ NORMAL  o thêm  i sửa  a đính kèm  dd xóa  u hoàn tác  / tìm  ? trợ giúp  2/3
+```
+
+## Yêu cầu
+
+- Ubuntu hoặc Debian. Chương trình được viết cho i3wm.
+- Python 3.8 trở lên.
+- iPhone đã đăng nhập iCloud và bật đồng bộ Lịch.
+- Tài khoản Apple đã bật xác thực hai yếu tố.
+
+Trình cài đặt tự cài các gói `libnotify-bin`, `dunst` và `chafa` (để xem trước ảnh) nếu máy còn thiếu.
+
+## Cài đặt
+
+### 1. Cài trên Linux
+
+Mở terminal rồi chạy lần lượt, bằng tài khoản thường, không thêm `sudo` ở đầu:
+
+```bash
+git clone https://github.com/ocsiker/lichhen.git
+cd lichhen
+python3 lichhen.py install
+```
+
+Nếu máy chưa có git, cài bằng `sudo apt install git`. Bạn cũng có thể chỉ tải file `lichhen.py` về rồi chạy dòng cuối trong thư mục chứa file đó.
+
+Nếu thiếu gói, lệnh `install` sẽ gọi `sudo apt-get install` và hỏi mật khẩu của bạn. Sau đó nó:
+
+- chép chương trình vào `~/.local/bin/lichhen`;
+- thêm mục "Lịch hẹn" vào menu ứng dụng;
+- thêm một dòng `exec` vào cấu hình i3 để tự chạy khi đăng nhập, và lưu cấu hình cũ thành `config.before-lichhen`;
+- chạy ngay tiến trình nền.
+
+Cài xong, chương trình không cần thư mục vừa clone nữa. Bạn nên giữ lại để cập nhật về sau.
+
+Nếu gõ `lichhen` mà máy báo không tìm thấy lệnh, hãy đăng xuất rồi đăng nhập lại. Nếu vẫn không được, thêm dòng sau vào `~/.bashrc` rồi mở terminal mới:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+### 2. Tạo mật khẩu ứng dụng của Apple
+
+1. Mở <https://account.apple.com> và đăng nhập.
+2. Vào **Sign-In and Security**, chọn **App-Specific Passwords**.
+3. Tạo một mật khẩu mới, đặt tên tùy ý, ví dụ `lichhen`.
+4. Chép lại mật khẩu vừa hiện ra.
+
+Đây không phải mật khẩu chính của tài khoản Apple. Hướng dẫn của Apple: <https://support.apple.com/102654>
+
+### 3. Kết nối với iCloud
+
+```bash
+lichhen icloud
+```
+
+Nhập email tài khoản Apple và mật khẩu ứng dụng vừa tạo. Mật khẩu không hiện ra khi gõ. Chương trình sẽ tạo một lịch riêng tên **Lịch hẹn** trong iCloud.
+
+### 4. Kiểm tra trên iPhone
+
+- Trong **Cài đặt**, mở phần iCloud của tài khoản và chắc chắn Lịch đang được bật.
+- Trong **Cài đặt > Thông báo > Lịch**, cho phép thông báo và âm thanh.
+- Mở ứng dụng **Lịch**, xem danh sách lịch và chắc chắn lịch "Lịch hẹn" đang được chọn.
+
+### 5. Chạy thử
+
+```bash
+lichhen test
+```
+
+Linux hiện thông báo ngay. iPhone báo "Thử nhắc trên iPhone" sau khoảng 3 phút. Bạn có thể xóa lịch hẹn thử này sau đó.
+
+## Cách dùng
+
+### Giao diện ba cột
+
+Gõ `lichhen` trong terminal. Bấm `?` để xem bảng phím ngay trong chương trình.
+
+Có ba cấp, đi qua lại bằng `h` và `l` như trong yazi: **nhóm ngày**, **lịch hẹn**, **file đính kèm**. Cột giữa là cấp đang dùng, cột trái là cấp trước, cột phải là phần xem trước.
+
+| Phím | Tác dụng |
+|---|---|
+| `h` `l` | Sang trái, sang phải |
+| `j` `k` | Xuống, lên. Dùng được số đếm, ví dụ `3j` |
+| `gg` `G` | Đầu, cuối danh sách. `5G` tới dòng 5 |
+| `Ctrl-d` `Ctrl-u` | Nửa trang xuống, lên |
+| `J` `K` | Cuộn phần xem trước |
+| `/` rồi `n` `N` | Tìm, kết quả kế tiếp, kết quả trước |
+| `o` | Thêm lịch hẹn |
+| `i` hoặc `Enter` | Sửa lịch hẹn |
+| `cc` | Sửa và viết lại nội dung |
+| `Space` | Đánh dấu nhiều lịch hẹn, `Esc` để bỏ đánh dấu |
+| `dd` | Xóa. `3dd` xóa 3 dòng. Nếu có đánh dấu thì xóa các lịch hẹn đó |
+| `a` | Đính kèm file |
+| `A` | Chọn file đính kèm bằng yazi |
+| `u` | Hoàn tác thêm, sửa, xóa, đính kèm và gỡ file |
+| `T` | Thử thông báo |
+| `q` `:q` `ZZ` | Thoát |
+
+Lịch đã qua nằm trong nhóm **Đã qua**. Phím `u` chỉ hoàn tác được những việc làm từ lúc mở chương trình. Thoát chương trình không làm mất thông báo, vì tiến trình nền vẫn chạy.
+
+### File đính kèm
+
+Chọn một lịch hẹn rồi bấm `a`, gõ đường dẫn và bấm `Enter`. Phím `Tab` điền nốt tên file. Nếu máy có yazi, bấm `A` để chọn file bằng yazi, chọn được nhiều file một lúc.
+
+Bấm `l` để vào danh sách file của lịch hẹn. Ở đó:
+
+- cột phải hiện nội dung file text hoặc ảnh;
+- `Enter` mở file bằng ứng dụng mặc định;
+- `dd` gỡ file, `u` để lấy lại.
+
+Chương trình giữ một bản sao riêng của file. Bạn sửa hoặc xóa file gốc thì bản đính kèm không đổi.
+
+**Trên iPhone:**
+
+- **File text:** nội dung được chép vào phần ghi chú của lịch hẹn, tối đa 8.000 ký tự, nên đọc được ngay trong ứng dụng Lịch.
+- **Ảnh và file gốc:** được gửi lên iCloud dưới dạng file đính kèm của sự kiện. Nếu iCloud không nhận, file vẫn xem được trên Linux và ghi "chỉ có trên Linux".
+
+Mỗi lịch hẹn được tối đa 20 file, tổng cộng 19 MB. [Giới hạn của iCloud](https://support.apple.com/103188) là 20 file và 20 MB cho mỗi sự kiện.
+
+**Ảnh xem trước nét đến đâu tùy terminal.** kitty, Ghostty, WezTerm và foot hiện ảnh thật. Các terminal khác, và khi chạy trong tmux, hiện ảnh ghép từ các ô màu.
+
+### Thêm và sửa
+
+Bấm `o` để thêm. Có ba ô:
+
+1. **Nội dung**
+2. **Thời gian**, ví dụ `15:30` hoặc `mai 8:00`. Ngày giờ mà chương trình hiểu được hiện ngay bên dưới.
+3. **Nhắc trước**, số phút muốn được nhắc thêm trước giờ hẹn. Để trống nếu chỉ cần báo đúng giờ.
+
+Khi thêm, bạn ở sẵn chế độ insert: gõ xong một ô thì bấm `Enter` để sang ô kế, bấm `Enter` ở ô cuối để lưu. Khi sửa, bạn bắt đầu ở chế độ normal.
+
+| Phím (chế độ normal) | Tác dụng |
+|---|---|
+| `i` `a` `I` `A` | Vào chế độ insert |
+| `h` `l` `w` `b` `e` `0` `^` `$` | Di chuyển trong dòng |
+| `f` `t` `F` `T` `;` `,` | Nhảy tới một ký tự |
+| `d` `c` `y` | Kết hợp với phép di chuyển: `dw`, `c$`, `ciw`, `daw`, `dt,`, `2dw` |
+| `x` `X` `D` `C` `s` `S` `r` `p` `P` `u` | Như trong vim |
+| `j` `k` | Sang ô khác |
+| `Enter` `:w` `ZZ` | Lưu |
+| `q` `:q` | Đóng nếu chưa sửa gì |
+| `:q!` `ZQ` | Đóng và bỏ thay đổi |
+
+Trong chế độ insert, `Esc` về chế độ normal, `Tab` sang ô kế, `Ctrl-w` xóa một từ và `Ctrl-u` xóa tới đầu dòng.
+
+### Dùng lệnh
+
+```bash
+lichhen add "Họp nhóm" "15:30"
+lichhen add "Khám răng" "28/12 9:00" --before 30   # nhắc thêm trước 30 phút
+lichhen add "Nộp hồ sơ" "mai 9:00" --attach ~/form.txt --attach ~/photo.jpg
+lichhen attach 3 ~/photo.jpg                       # đính kèm vào lịch số 3
+lichhen list                                       # các lịch sắp tới
+lichhen list --all                                 # gồm cả lịch đã qua
+lichhen delete 3                                   # xóa lịch số 3 trong danh sách
+```
+
+Các cách ghi thời gian:
+
+| Cách ghi | Ý nghĩa |
+|---|---|
+| `15:30` hoặc `15h30` | Hôm nay, hoặc ngày mai nếu giờ đó đã qua |
+| `mai 8:00` | Ngày mai |
+| `28/12 9:00` | Ngày 28/12, chuyển sang năm sau nếu ngày đó đã qua |
+| `28/12/2026 9:00` | Ghi đủ ngày, tháng, năm |
+| `+30` | 30 phút nữa |
+| `+2h` | 2 giờ nữa |
+
+### Mở nhanh bằng phím tắt trong i3
+
+Thêm dòng sau vào `~/.config/i3/config`. Hãy đổi `$mod+n` nếu bạn đã dùng tổ hợp này cho việc khác:
+
+```
+bindsym $mod+n exec --no-startup-id i3-sensible-terminal -e ~/.local/bin/lichhen
+```
+
+Sau đó nạp lại cấu hình bằng `i3-msg reload`.
+
+### Tất cả các lệnh
+
+| Lệnh | Tác dụng |
+|---|---|
+| `lichhen` | Mở danh sách lịch hẹn |
+| `lichhen add NỘI_DUNG THỜI_GIAN [--before PHÚT] [--attach FILE]` | Thêm lịch hẹn |
+| `lichhen attach SỐ FILE...` | Đính kèm file |
+| `lichhen list [--all]` | Xem danh sách |
+| `lichhen delete SỐ` | Xóa lịch hẹn |
+| `lichhen test` | Thử thông báo |
+| `lichhen icloud` | Kết nối với iCloud, hoặc đổi tài khoản |
+| `lichhen icloud --off` | Ngắt kết nối với iCloud |
+| `lichhen install` | Cài đặt |
+| `lichhen uninstall` | Gỡ cài đặt |
+| `lichhen daemon` | Tiến trình nền, thường được chạy tự động |
+
+## Những điều cần biết
+
+- **Nên thêm lịch sớm hơn giờ hẹn vài phút** để iPhone kịp đồng bộ.
+- **Đồng bộ chỉ theo một chiều, từ Linux sang iPhone.** Lịch bạn thêm hoặc sửa trên iPhone không hiện trên Linux.
+- **Máy Linux cần có mạng khi bạn thêm, sửa hoặc xóa lịch.** Nếu mất mạng, thay đổi được giữ lại và tự gửi khi có mạng.
+- **Nếu máy Linux tắt lúc đến giờ,** lần đăng nhập sau máy sẽ báo "Đã lỡ lịch hẹn".
+- Chưa có lịch lặp lại, ví dụ hằng tuần.
+
+## Xử lý sự cố
+
+**iCloud từ chối email hoặc mật khẩu**
+
+Hãy dùng mật khẩu ứng dụng, không phải mật khẩu chính. Khi bạn đổi mật khẩu chính, Apple hủy mọi mật khẩu ứng dụng. Lúc đó hãy tạo mật khẩu mới rồi chạy lại `lichhen icloud`.
+
+**Báo không tạo được lịch**
+
+Trên iPhone, mở ứng dụng Lịch, tự thêm một lịch iCloud tên đúng là `Lịch hẹn`, rồi chạy lại `lichhen icloud`.
+
+**iPhone không báo**
+
+1. Mở ứng dụng Lịch và xem lịch hẹn đã có ở đó chưa.
+2. Nếu chưa có, mở `lichhen` trên Linux và xem dòng lỗi màu đỏ ở gần cuối màn hình.
+3. Nếu đã có, kiểm tra Cài đặt > Thông báo > Lịch, và xem iPhone có đang ở chế độ Tập trung (Focus) hay không.
+
+**File ghi "chỉ có trên Linux"**
+
+iCloud đã không nhận file đó. Lý do hiện ở đầu phần xem trước khi bạn chọn file. Để thử gửi lại, gỡ file bằng `dd` rồi bấm `u`.
+
+**Linux không hiện thông báo**
+
+Thử lệnh sau:
+
+```bash
+notify-send "Thử" "Nội dung"
+```
+
+Nếu không thấy gì, máy chưa có chương trình hiện thông báo. Hãy cài `dunst` bằng `sudo apt install dunst`. Nếu lệnh này hiện được mà `lichhen` thì không, kiểm tra tiến trình nền:
+
+```bash
+pgrep -af "lichhen daemon"
+```
+
+Nếu không có kết quả, mở `lichhen` là tiến trình nền tự chạy lại.
+
+**Xem nhật ký lỗi**
+
+```bash
+cat ~/.local/share/lichhen/lichhen.log
+```
+
+## Cập nhật
+
+Trong thư mục đã clone, tải bản mới rồi chạy lại lệnh cài. Lịch hẹn và kết nối iCloud được giữ nguyên.
+
+```bash
+cd lichhen
+git pull
+python3 lichhen.py install
+```
+
+## Gỡ cài đặt
+
+```bash
+lichhen uninstall
+```
+
+Lệnh này không xóa dữ liệu. Để xóa hẳn mọi lịch hẹn và mật khẩu đã lưu trên máy:
+
+```bash
+rm -r ~/.local/share/lichhen ~/.config/lichhen
+```
+
+Sau đó bạn có thể thu hồi mật khẩu ứng dụng tại <https://account.apple.com> và xóa lịch "Lịch hẹn" trên iPhone.
+
+## Dữ liệu và bảo mật
+
+| Nơi lưu | Nội dung |
+|---|---|
+| `~/.local/share/lichhen/lichhen.db` | Các lịch hẹn |
+| `~/.local/share/lichhen/files/` | Bản sao các file đính kèm |
+| `~/.local/share/lichhen/lichhen.log` | Nhật ký lỗi |
+| `~/.config/lichhen/config.json` | Email và mật khẩu ứng dụng |
+
+Mật khẩu ứng dụng được lưu dạng chữ thường, không mã hóa, trong một file chỉ tài khoản Linux của bạn đọc được. Đừng chia sẻ file `config.json` hoặc đưa nó lên GitHub. Mật khẩu này chỉ được gửi tới máy chủ của iCloud.
