@@ -1141,8 +1141,30 @@ def terminal_command():
                      "chạy lại: lichhen install")
 
 
+# Nhiều terminal không nhận chữ đang gõ dở từ ibus và fcitx, nên bộ gõ phải hiện chữ trong
+# một hộp nổi. Terminal do lichhen mở thì tắt bộ gõ và dùng kiểu gõ Telex có sẵn.
+NO_INPUT_METHOD = {"XMODIFIERS": "@im=none", "GTK_IM_MODULE": "gtk-im-context-simple",
+                   "QT_IM_MODULE": "compose", "GLFW_IM_MODULE": "none"}
+SAVED_INPUT_METHOD = "LICHHEN_INPUT_METHOD"
+
+
+def restore_input_method():
+    """Trả lại biến của bộ gõ cho yazi, trình duyệt... Trả về True nếu bộ gõ đang tắt."""
+    saved = os.environ.pop(SAVED_INPUT_METHOD, None)
+    if saved is None:
+        return False
+    for name, value in json.loads(saved).items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
+    return True
+
+
 def open_terminal():
+    saved = json.dumps({name: os.environ.get(name) for name in NO_INPUT_METHOD})
     subprocess.Popen([*terminal_command(), sys.executable, os.path.abspath(__file__), "add"],
+                     env={**os.environ, **NO_INPUT_METHOD, SAVED_INPUT_METHOD: saved},
                      start_new_session=True, stdin=subprocess.DEVNULL,
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -2787,6 +2809,7 @@ def use_utf8():
 
 
 def cmd_ui(_args, adding=False):
+    no_input_method = restore_input_method()
     if not in_terminal():
         if from_launcher():
             open_terminal()
@@ -2794,7 +2817,7 @@ def cmd_ui(_args, adding=False):
         raise ValueError("Hãy chạy lichhen trong terminal")
     ensure_daemon()
     use_utf8()
-    LineEditor.telex_on = settings().get("telex", True)
+    LineEditor.telex_on = no_input_method or settings().get("telex", True)
     os.environ.setdefault("ESCDELAY", "25")  # phím Esc có tác dụng ngay
     try:
         curses.wrapper(lambda screen: App(screen, adding).run())

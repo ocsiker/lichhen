@@ -234,6 +234,8 @@ Trong chế độ `run`, bạn cũng có thể gõ cả lệnh, ví dụ `lichhe
 
 Nếu rofi `run` không thấy `lichhen`, hãy đăng xuất rồi đăng nhập lại để `~/.local/bin` có trong `PATH`.
 
+**Gõ tiếng Việt:** trong terminal mở từ rofi, chương trình tắt bộ gõ của máy (ibus, fcitx) và bật sẵn kiểu gõ Telex riêng, để chữ hiện thẳng trong ô nhập thay vì trong một hộp nổi. Bấm `Ctrl-n` khi muốn gõ tiếng Anh. Bộ gõ ở các cửa sổ khác không bị ảnh hưởng.
+
 **Chọn terminal:** khi cài đặt, chương trình ghi lại terminal trong biến `TERMINAL` của bạn, kể cả khi biến này chỉ nằm trong `~/.bashrc` hoặc `~/.zshrc`. Nếu không có biến này, chương trình dùng terminal mặc định của hệ thống. Khi bạn đổi `TERMINAL`, mở terminal mới rồi chạy lại:
 
 ```bash
@@ -289,6 +291,10 @@ iCloud đã không nhận file đó. Lý do hiện ở đầu phần xem trướ
 **Không gõ được tiếng Việt**
 
 Bấm `Ctrl-n` khi đang nhập nội dung để bật kiểu gõ Telex có sẵn. Nếu chữ bị nhân đôi hoặc sai dấu vì máy cũng đang bật bộ gõ, hãy tắt một trong hai.
+
+**Chữ đang gõ hiện trong một hộp nổi**
+
+Hộp này do bộ gõ của máy vẽ, vì terminal không hiện được chữ đang gõ dở. Khi mở `lichhen` từ rofi thì không gặp. Khi mở trong terminal có sẵn, hãy tắt bộ gõ của máy (thường là `Ctrl-Space`) và dùng kiểu gõ Telex của chương trình.
 
 **Linux không hiện thông báo**
 
