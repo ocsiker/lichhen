@@ -157,7 +157,11 @@ Bấm `a` để thêm. Có sáu ô:
 5. **Nhắc trước**, số phút muốn được nhắc thêm trước giờ hẹn. Để trống nếu chỉ cần báo đúng giờ.
 6. **Link**, không bắt buộc. Nhiều link thì cách nhau bằng dấu cách.
 
-Khi thêm, bạn ở sẵn chế độ insert: gõ xong một ô thì bấm `Enter` để sang ô kế, bấm `Enter` ở ô cuối để lưu. Khi sửa, bạn bắt đầu ở chế độ normal.
+Khi thêm, bạn ở sẵn chế độ insert: gõ xong một ô thì bấm `Enter` để sang ô kế, bấm `Enter` ở ô cuối để lưu.
+
+**Lưu nhanh:** bấm `Ctrl-Enter` ở bất kỳ ô nào. Chỉ cần có nội dung và thời gian là đủ, các ô khác để trống cũng được. Một số terminal, ví dụ GNOME Terminal, và tmux gửi `Ctrl-Enter` giống hệt `Enter`. Khi đó hãy dùng `Alt-Enter`.
+
+Khi sửa, bạn bắt đầu ở chế độ normal.
 
 | Phím (chế độ normal) | Tác dụng |
 |---|---|

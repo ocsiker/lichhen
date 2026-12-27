@@ -1754,6 +1754,7 @@ KHI THÊM HOẶC SỬA LỊCH HẸN
   x D C s S r p P u             như trong vim
   j k  Tab     sang ô khác
   Enter        ô kế tiếp (insert), lưu (normal)
+  Ctrl-Enter   lưu ngay từ ô bất kỳ (terminal không hỗ trợ thì dùng Alt-Enter)
   :w  ZZ       lưu
   q  :q        đóng nếu chưa sửa gì
   :q!  ZQ      đóng và bỏ thay đổi"""
@@ -1856,6 +1857,56 @@ def render_image(path, width, height):
         return None
     out = done.stdout.decode("utf-8", "replace").rstrip("\n")
     return out if done.returncode == 0 and out else None
+
+
+# ---- phím Ctrl-Enter
+
+SAVE_KEY = "<save>"
+
+
+def report_ctrl_enter(on):
+    """Bình thường terminal gửi Ctrl-Enter giống hệt Enter. Nhờ nó gửi mã riêng.
+
+    Có hai cách: giao thức bàn phím của kitty, và modifyOtherKeys của xterm. Terminal
+    không biết thì bỏ qua.
+    """
+    if os.environ.get("TERM") != "linux":
+        sys.stdout.write("\033[>4;1m\033[>1u" if on else "\033[<u\033[>4m")
+        sys.stdout.flush()
+
+
+def decode_key(sequence):
+    """Đổi phần sau của chuỗi ESC [ thành phím, None nếu không dùng tới."""
+    arrows = {"A": curses.KEY_UP, "B": curses.KEY_DOWN, "C": curses.KEY_RIGHT,
+              "D": curses.KEY_LEFT, "H": curses.KEY_HOME, "F": curses.KEY_END}
+    if sequence[-1] in arrows:
+        return arrows[sequence[-1]]
+    if sequence == "3~":
+        return curses.KEY_DC
+    m = re.fullmatch(r"(\d+)(?:;(\d+))?u", sequence)
+    if m:
+        code, modifiers = int(m[1]), int(m[2] or 1) - 1
+    else:
+        m = re.fullmatch(r"27;(\d+);(\d+)~", sequence)
+        if not m:
+            return None
+        code, modifiers = int(m[2]), int(m[1]) - 1
+    keypad = {57414: 13, 57417: curses.KEY_LEFT, 57418: curses.KEY_RIGHT,
+              57419: curses.KEY_UP, 57420: curses.KEY_DOWN, 57423: curses.KEY_HOME,
+              57424: curses.KEY_END, 57426: curses.KEY_DC}
+    if code in keypad and code != 57414:
+        return keypad[code]
+    code = keypad.get(code, code)
+    alt, ctrl = modifiers & 2, modifiers & 4
+    if code == 13:
+        return SAVE_KEY if ctrl or alt else "\n"
+    if code in (9, 27, 127):
+        return chr(code)
+    if ctrl and not alt and 64 <= code < 128:
+        return chr(code & 31)
+    if not ctrl and not alt and 32 <= code < 57344:
+        return chr(code)
+    return None
 
 
 class Form:
@@ -2353,11 +2404,11 @@ class App:
         color = {"INSERT": self.green, "SELECT": self.yellow, "NORMAL": self.blue}[mode]
         self.put(y, 0, f" {mode} ", color | curses.A_REVERSE | curses.A_BOLD)
         if field:
-            hint = ("Enter ô kế tiếp, Esc về normal, Ctrl-n tắt Telex"
+            hint = ("Enter ô kế tiếp, Ctrl-Enter lưu, Esc về normal, Ctrl-n tắt Telex"
                     if field.insert and field.vietnamese and LineEditor.telex_on else
-                    "Enter ô kế tiếp, Esc về normal, Ctrl-n bật Telex"
+                    "Enter ô kế tiếp, Ctrl-Enter lưu, Esc về normal, Ctrl-n bật Telex"
                     if field.insert and field.vietnamese else
-                    "Enter ô kế tiếp, Esc về normal" if field.insert else
+                    "Enter ô kế tiếp, Ctrl-Enter lưu, Esc về normal" if field.insert else
                     "Enter lưu, i nhập, j k đổi ô, q đóng")
         elif self.level == FILE_LEVEL:
             hint = "h quay lại  o mở  A chọn bằng yazi  f đính kèm  dd gỡ  J K cuộn  ? trợ giúp"
@@ -2386,6 +2437,11 @@ class App:
                 self.help_top = max(0, min(self.help_top + (1 if k == "j" else -1), last))
             return
         self.say("")
+        if k == SAVE_KEY:
+            if self.form and not self.prompt:
+                self.save_form()
+                return
+            k = "\n"
         if self.view_id and not self.form:
             self.view_key(k)
             return
@@ -2626,9 +2682,12 @@ class App:
             self.form = None
 
     def save_form(self):
+        insert = self.form.field.insert
         try:
             values = self.form.result()
         except ValueError as e:
+            if insert and not self.form.field.insert:  # gõ tiếp được ngay ở ô sai
+                self.form.field.start_insert(len(self.form.field.text))
             self.say(str(e), error=True)
             return
         old = self.form.row
@@ -2677,9 +2736,12 @@ class App:
             return
         with tempfile.TemporaryDirectory() as folder:
             chosen = Path(folder) / "chosen"
+            report_ctrl_enter(False)
             curses.endwin()
             subprocess.run(["yazi", f"--chooser-file={chosen}"])
             self.screen.clearok(True)
+            self.screen.refresh()
+            report_ctrl_enter(True)
             self.shown_image = None
             paths = chosen.read_text().splitlines() if chosen.exists() else []
         if paths:
@@ -2765,6 +2827,32 @@ class App:
             curses.KEY_RIGHT: "l", curses.KEY_HOME: "0", curses.KEY_END: "$",
             curses.KEY_DC: "x"}
 
+    def read_key(self):
+        """Đọc một phím. Trả về None nếu là phím không dùng tới."""
+        k = self.screen.get_wch()
+        if k != ESC:
+            return k
+        # Phím Esc, hoặc phần đầu của một chuỗi phím mà curses không biết.
+        self.screen.timeout(25)
+        try:
+            k = self.screen.get_wch()
+            if k in ENTER:
+                return SAVE_KEY  # Alt-Enter
+            if k != "[":
+                curses.ungetch(k) if isinstance(k, int) else curses.unget_wch(k)
+                return ESC
+            sequence = ""
+            while not sequence or not "@" <= sequence[-1] <= "~":
+                k = self.screen.get_wch()
+                if not isinstance(k, str):
+                    return None
+                sequence += k
+            return decode_key(sequence)
+        except curses.error:
+            return ESC
+        finally:
+            self.screen.timeout(1000)
+
     def run(self):
         while self.running:
             self.check_test()
@@ -2773,11 +2861,13 @@ class App:
             self.draw()
             self.set_cursor_shape()
             try:
-                k = self.screen.get_wch()
+                k = self.read_key()
             except curses.error:
                 continue  # hết giờ chờ: vẽ lại để cập nhật thời gian còn lại
             except KeyboardInterrupt:
                 k = ESC
+            if k is None:
+                continue
             if isinstance(k, int):
                 editor = self.prompt or (self.form and self.form.field)
                 if k == curses.KEY_BACKSPACE:
@@ -2808,6 +2898,16 @@ def use_utf8():
     raise ValueError("Máy chưa có ngôn ngữ UTF-8. Hãy chạy: sudo locale-gen en_US.UTF-8")
 
 
+def run_app(screen, adding):
+    app = App(screen, adding)
+    screen.refresh()
+    report_ctrl_enter(True)
+    try:
+        app.run()
+    finally:
+        report_ctrl_enter(False)
+
+
 def cmd_ui(_args, adding=False):
     no_input_method = restore_input_method()
     if not in_terminal():
@@ -2820,7 +2920,7 @@ def cmd_ui(_args, adding=False):
     LineEditor.telex_on = no_input_method or settings().get("telex", True)
     os.environ.setdefault("ESCDELAY", "25")  # phím Esc có tác dụng ngay
     try:
-        curses.wrapper(lambda screen: App(screen, adding).run())
+        curses.wrapper(run_app, adding)
     finally:
         if os.environ.get("TERM") != "linux":
             sys.stdout.write("\033[0 q")
