@@ -340,8 +340,11 @@ class Store:
 
 # ---------------------------------------------------------------- thời gian
 
+CLOCK = r"(\d{1,2})(?:[:hg](\d{2})?|(\d{2}))"  # 15:30, 15h30, 15h hoặc 1530
+
+
 def parse_time(s, now=None):
-    """'15:30', '28/12 9:00', '28/12/2026 9h', 'mai 8:00', '+30' (phút)."""
+    """'15:30', '1530', '28/12 9:00', '28/12/2026 9h', 'mai 8:00', '+30' (phút)."""
     now = now or dt.datetime.now()
     s = s.strip().lower()
     m = re.fullmatch(r"\+\s*(\d{1,6})\s*(p|phút|h|giờ)?", s)
@@ -349,10 +352,10 @@ def parse_time(s, now=None):
         unit = 3600 if m[2] in ("h", "giờ") else 60
         return int(now.timestamp()) + int(m[1]) * unit
 
-    m = re.fullmatch(r"(?:(.+?)\s+)?(\d{1,2})(?::|h|g)(\d{2})?", s)
+    m = re.fullmatch(r"(?:(.+?)\s+)?" + CLOCK, s)
     if not m:
         raise ValueError("Giờ hẹn chưa đúng. Ví dụ: 15:30, 28/12 9:00, mai 8:00, +30")
-    day_s, hour, minute = m[1], int(m[2]), int(m[3] or 0)
+    day_s, hour, minute = m[1], int(m[2]), int(m[3] or m[4] or 0)
     if hour > 23 or minute > 59:
         raise ValueError("Giờ phải từ 0:00 đến 23:59")
     clock = dt.time(hour, minute)
@@ -419,11 +422,11 @@ def parse_times(s, at):
         found = [first + gap * i for i in range(1, int(m[1]) + 1)]
     else:
         for word in s.replace(",", " ").split():
-            m = re.fullmatch(r"(\d{1,2})(?::|h|g)(\d{2})?", word)
-            if not m or int(m[1]) > 23 or int(m[2] or 0) > 59:
+            m = re.fullmatch(CLOCK, word)
+            if not m or int(m[1]) > 23 or int(m[2] or m[3] or 0) > 59:
                 raise ValueError("Giờ báo thêm chưa đúng. Ví dụ: 12:00 20:00, "
                                  "hoặc 3 +15 (3 lần nữa, cách 15 phút)")
-            found.append(first.replace(hour=int(m[1]), minute=int(m[2] or 0)))
+            found.append(first.replace(hour=int(m[1]), minute=int(m[2] or m[3] or 0)))
     if any(t <= first for t in found):
         raise ValueError(f"Giờ báo thêm phải sau giờ hẹn đầu tiên ({first:%H:%M})")
     if any(t.date() != first.date() for t in found):
@@ -1911,7 +1914,7 @@ def decode_key(sequence):
 
 class Form:
     LABELS = ("Nội dung", "Thời gian", "Báo thêm", "Lặp lại", "Nhắc trước", "Link")
-    HINTS = ("", "15:30 | mai 8:00 | 28/12 9:00 | +30",
+    HINTS = ("", "15:30 hoặc 1530 | mai 8:00 | 28/12 9:00 | +30",
              "12:00 20:00 | 3 +15 (3 lần nữa, cách 15 phút) | 2 +4h",
              "để trống, hoặc: ngày | 2 tuần | T2 T4 T6 | tháng đến 30/6",
              "số phút, để trống nếu chỉ cần báo đúng giờ",

@@ -223,7 +223,8 @@ Các cách ghi thời gian:
 
 | Cách ghi | Ý nghĩa |
 |---|---|
-| `15:30` hoặc `15h30` | Hôm nay, hoặc ngày mai nếu giờ đó đã qua |
+| `15:30`, `15h30` hoặc `1530` | Hôm nay, hoặc ngày mai nếu giờ đó đã qua |
+| `220` | 2:20. Hai số cuối luôn là phút, dùng được cả khi có ngày: `mai 830` |
 | `mai 8:00` | Ngày mai |
 | `28/12 9:00` | Ngày 28/12, chuyển sang năm sau nếu ngày đó đã qua |
 | `28/12/2026 9:00` | Ghi đủ ngày, tháng, năm |
