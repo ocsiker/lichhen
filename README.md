@@ -118,8 +118,7 @@ Có ba cấp, đi qua lại bằng `h` và `l` như trong yazi: **nhóm ngày**,
 | `f` | Đính kèm file theo đường dẫn |
 | `gx` | Mở link của lịch hẹn trong trình duyệt |
 | `u` | Hoàn tác thêm, sửa, xóa, đính kèm và gỡ file |
-| `!` | Bật, tắt báo thức cho lịch hẹn |
-| `s` | Tắt chuông đang reo |
+| `!` | Bật, tắt báo thức trên iPhone cho lịch hẹn |
 | `T` | Thử thông báo |
 | `q` `:q` `ZZ` | Thoát |
 
@@ -157,7 +156,7 @@ Bấm `a` để thêm. Có bảy ô:
 3. **Báo thêm**, các giờ báo thêm trong cùng ngày, ví dụ `12:00 20:00`, hoặc `3 +15` để báo thêm 3 lần nữa, mỗi lần cách nhau 15 phút. Để trống nếu chỉ báo một lần.
 4. **Lặp lại**, ví dụ `ngày`, `tuần` hoặc `T2 T4 T6`. Để trống nếu không lặp. Xem [Lịch lặp lại](#lịch-lặp-lại).
 5. **Nhắc trước**, số phút muốn được nhắc thêm trước giờ hẹn. Để trống nếu chỉ cần báo đúng giờ.
-6. **Báo thức**, gõ `x` để chuông reo tới khi bạn tắt. Để trống nếu báo bình thường. Xem [Báo thức](#báo-thức).
+6. **Báo thức**, gõ `x` để iPhone reo như báo thức. Để trống nếu báo bình thường. Xem [Báo thức trên iPhone](#báo-thức-trên-iphone).
 7. **Link**, không bắt buộc. Nhiều link thì cách nhau bằng dấu cách.
 
 Khi thêm, bạn ở sẵn chế độ insert: gõ xong một ô thì bấm `Enter` để sang ô kế, bấm `Enter` ở ô cuối để lưu.
@@ -217,23 +216,19 @@ Ghi vào ô **Lặp lại**, có dấu hay không dấu đều được. Ba ngà
 - Trên iPhone, mỗi giờ báo trong ngày là một sự kiện riêng. Ảnh và file gốc chỉ nằm ở sự kiện đầu tiên trong ngày.
 - Nếu máy Linux tắt qua nhiều lần, khi mở lại chỉ báo lần đã lỡ gần nhất.
 
-### Báo thức
+### Báo thức trên iPhone
 
-Với lịch quan trọng, bật báo thức để máy Linux phát chuông lặp lại tới khi bạn tắt. Có ba cách bật: gõ `x` ở ô **Báo thức**, bấm `!` trên lịch hẹn trong danh sách, hoặc thêm `--alarm` vào lệnh `lichhen add`. Lịch có báo thức mang dấu `!`.
+Với lịch quan trọng, iPhone có thể reo như báo thức, kể cả khi đang im lặng. Có ba cách bật: gõ `x` ở ô **Báo thức**, bấm `!` trên lịch hẹn trong danh sách, hoặc thêm `--alarm` vào lệnh `lichhen add`. Khi đó tên sự kiện gửi sang iPhone có thêm ký hiệu ⏰ ở đầu.
 
-**Tắt chuông:** đóng thông báo trên màn hình, bấm `s` trong `lichhen`, hoặc chạy `lichhen stop`, kể cả từ rofi hay qua SSH. Nếu không ai tắt, chuông tự ngừng sau 5 phút.
+Ứng dụng Lịch của Apple không tự reo như báo thức, nên iPhone cần một ứng dụng đọc ký hiệu này. [KeyAlarm](https://ltng.jp/keyalarm) làm được việc đó. Ứng dụng cần iOS 26 trở lên, dùng thử 30 ngày rồi mua một lần, [giá 0,99 USD](https://9to5mac.com/2026/09/05/indie-app-spotlight-keyalarm-calendar-events-into-alarms/) theo bài viết tháng 9/2026. Đây là ứng dụng của bên thứ ba, không thuộc `lichhen`.
 
-**Chọn nhạc:**
+Cài một lần:
 
-```bash
-lichhen sound ~/Music/bai-hat.mp3   # dùng bài này và phát thử 5 giây
-lichhen sound                       # phát thử chuông hiện tại
-lichhen sound --default             # dùng lại tiếng chuông có sẵn
-```
+1. Cài KeyAlarm từ App Store, cho phép đọc Lịch và đặt báo thức.
+2. Thêm từ khóa `⏰`.
+3. Nếu được hỏi, chọn lịch "Lịch hẹn" và đặt báo thức đúng giờ sự kiện.
 
-- Chuông reo đúng giờ hẹn và ở mọi giờ báo thêm. Lần nhắc trước vẫn báo bình thường.
-- Máy phải đang bật và không tắt tiếng. Nếu máy tắt lúc đến giờ, lần mở sau chỉ hiện thông báo "Đã lỡ", không reo.
-- Báo thức chỉ reo trên Linux. iPhone vẫn báo bằng âm thanh của ứng dụng Lịch. Muốn iPhone reo như báo thức, bạn có thể tự tạo thêm một lời nhắc **Khẩn cấp** trong ứng dụng Lời nhắc, có từ iOS 26.2 ([hướng dẫn](https://www.macrumors.com/how-to/set-alarm-style-iphone-reminders-in-ios-26-2/)).
+Hãy thử với một lịch hẹn gần trước khi dựa vào nó. iOS quyết định lúc nào ứng dụng chạy nền, nên với lịch vừa thêm sát giờ, hãy mở KeyAlarm một lần để nó nhận lịch mới. Linux vẫn báo lịch này như bình thường.
 
 ### Dùng lệnh
 
@@ -291,8 +286,6 @@ Dòng "Terminal khi mở từ rofi" cho biết terminal nào sẽ được dùng
 | `lichhen attach SỐ FILE...` | Đính kèm file |
 | `lichhen list [--all]` | Xem danh sách |
 | `lichhen delete SỐ` | Xóa lịch hẹn |
-| `lichhen sound [FILE]` | Chọn nhạc báo thức và phát thử |
-| `lichhen stop` | Tắt chuông đang reo |
 | `lichhen test` | Thử thông báo |
 | `lichhen icloud` | Kết nối với iCloud, hoặc đổi tài khoản |
 | `lichhen icloud --off` | Ngắt kết nối với iCloud |

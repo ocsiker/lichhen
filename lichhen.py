@@ -12,8 +12,7 @@ Nhiều lần một ngày: lichhen add "Uống thuốc" "8:00" --times "12:00 20
 Kèm link:        lichhen add "Họp" "mai 9:00" --link https://example.com/anh
 Đính kèm file:   lichhen attach 3 note.txt photo.jpg
 Xem / xóa:       lichhen list          lichhen delete 3
-Báo thức:        lichhen add "Ra sân bay" "4:30" --alarm
-                 lichhen sound nhac.mp3       lichhen stop
+Báo thức iPhone: lichhen add "Ra sân bay" "4:30" --alarm
 Thử thông báo:   lichhen test
 Gỡ cài đặt:      lichhen uninstall
 
@@ -30,14 +29,12 @@ import itertools
 import json
 import locale
 import logging
-import math
 import mimetypes
 import os
 import re
 import secrets
 import shlex
 import shutil
-import signal
 import sqlite3
 import subprocess
 import sys
@@ -48,7 +45,6 @@ import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
-import wave
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -109,7 +105,7 @@ CREATE TABLE IF NOT EXISTS appt (
     repeat TEXT NOT NULL DEFAULT '',
     times TEXT NOT NULL DEFAULT '',
     start INTEGER NOT NULL DEFAULT 0,
-    alarm INTEGER NOT NULL DEFAULT 0  -- 1: chuông reo tới khi tắt
+    alarm INTEGER NOT NULL DEFAULT 0  -- 1: reo báo thức trên iPhone
 );
 -- Mỗi lần nhắc trên Linux là một dòng.
 CREATE TABLE IF NOT EXISTS alert (
@@ -315,6 +311,7 @@ class Store:
     def toggle_alarm(self, appt_id):
         with self.db:
             self.db.execute("UPDATE appt SET alarm=1-alarm WHERE id=?", (appt_id,))
+            self._touch_event(appt_id)
 
     def _touch_event(self, appt_id):
         self.db.execute(
@@ -704,130 +701,11 @@ def notify_desktop(title, text):
                          stderr=subprocess.DEVNULL)
 
 
-# ---------------------------------------------------------------- báo thức
-
-RING_SECONDS = 300  # không ai tắt thì tự ngừng
-RINGING = "ringing"  # nội dung đang reo, nằm trong bảng status
-PLAYERS = (["pw-play"], ["paplay"], ["mpv", "--no-video", "--really-quiet", "--no-terminal"],
-           ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"], ["mpg123", "-q"],
-           ["aplay", "-q"])
-
-
-def alarm_sound():
-    """File nhạc người dùng chọn, hoặc tiếng chuông tự tạo."""
-    chosen = settings().get("sound")
-    if chosen and Path(chosen).is_file():
-        return chosen
-    path = DATA / "alarm.wav"
-    if not path.exists():
-        rate, samples = 22050, bytearray()
-        for beep in (1, 1, 1, 1, 0, 0, 0, 0):  # bốn tiếng bíp rồi nghỉ
-            for i in range(rate // 8):
-                fade = min(1, i / 200, (rate // 8 - i) / 200)
-                tone = beep * (i < rate // 11) * fade * math.sin(2 * math.pi * 1000 * i / rate)
-                samples += int(tone * 20000).to_bytes(2, "little", signed=True)
-        tmp = path.with_suffix(f".{os.getpid()}")
-        with wave.open(str(tmp), "wb") as f:
-            f.setnchannels(1)
-            f.setsampwidth(2)
-            f.setframerate(rate)
-            f.writeframes(bytes(samples))
-        tmp.replace(path)
-    return str(path)
-
-
-def play_loop(path, seconds, keep_going=lambda: True):
-    """Phát lặp lại một file. Trả về False nếu không chương trình nào phát được."""
-    players = [p for p in PLAYERS if shutil.which(p[0])]
-    end, process, worked, began = time.time() + seconds, None, False, 0
-    try:
-        while time.time() < end and keep_going():
-            code = process.poll() if process else 0
-            # ffplay báo thành công cả khi file hỏng, nhưng thoát ngay lập tức.
-            if code or (process and code == 0 and time.time() - began < 0.3):
-                players.pop(0)  # không phát được loại file này, thử chương trình khác
-            elif process and code == 0:
-                worked = True
-            if players and (process is None or code is not None):
-                began = time.time()
-                process = subprocess.Popen([*players[0], path], stdin=subprocess.DEVNULL,
-                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            elif not players:
-                process = None
-                if seconds < RING_SECONDS:
-                    break
-            time.sleep(0.2)
-        return worked or bool(process and process.poll() in (None, 0))
-    finally:
-        if process and process.poll() is None:
-            process.terminate()
-
-
-def cmd_ring(args):
-    """Hiện thông báo và reo chuông tới khi thông báo bị đóng hoặc có lệnh stop."""
-    logging.basicConfig(filename=DATA / "lichhen.log", level=logging.INFO,
-                        format="%(asctime)s %(message)s")
-    store = Store()
-    mine = f"{secrets.token_hex(4)} {args.text}"
-    store.set_status(RINGING, mine)  # báo thức đang reo trước đó sẽ tự ngừng
-    popup = None
-    try:
-        can_wait = "--wait" in subprocess.run(["notify-send", "--help"], capture_output=True,
-                                              text=True, timeout=10).stdout
-        how = "Đóng thông báo này để tắt chuông." if can_wait else "Tắt chuông: lichhen stop"
-        body = f"{args.text}\n{how}"
-        body = body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        popup = subprocess.Popen(
-            ["notify-send", "-u", "critical", "-t", "0", "-a", "Lịch hẹn", "-i",
-             "appointment-soon", *(["--wait"] if can_wait else []), "--", args.title, body],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError) as e:
-        log.warning("Không hiện được thông báo báo thức: %s", error_text(e))
-        can_wait = False
-
-    def keep_going():
-        closed = can_wait and popup.poll() == 0
-        return not closed and store.get_status(RINGING) == mine
-
-    if not play_loop(alarm_sound(), RING_SECONDS, keep_going):
-        log.warning("Không phát được tiếng báo thức")
-    current = store.get_status(RINGING)
-    if current == mine:
-        store.set_status(RINGING, "")
-    elif not current and popup and popup.poll() is None:
-        popup.send_signal(signal.SIGINT)  # tắt bằng lệnh stop: đóng luôn thông báo
-
-
-def cmd_stop(_args):
-    Store().set_status(RINGING, "")
-    print("Đã tắt chuông.")
-
-
-def cmd_sound(args):
-    DATA.mkdir(parents=True, exist_ok=True, mode=0o700)
-    cfg = settings()
-    if args.default:
-        cfg.pop("sound", None)
-        save_settings(cfg)
-    elif args.file:
-        source = find_file(args.file)
-        if not play_loop(str(source), 1.5):
-            raise ValueError(f"Không phát được {source.name}. Hãy thử file khác, "
-                             "hoặc cài mpv: sudo apt install mpv")
-        # Giữ bản sao riêng để không mất chuông khi file gốc bị xóa.
-        copy = DATA / f"sound{source.suffix}"
-        if source.resolve() != copy.resolve():
-            shutil.copyfile(source, copy)
-        save_settings({**cfg, "sound": str(copy)})
-    print("Đang phát thử 5 giây...")
-    if not play_loop(alarm_sound(), 5):
-        raise ValueError("Không phát được âm thanh. Hãy chạy: sudo apt install pulseaudio-utils")
-
-
 # ---------------------------------------------------------------- Lịch iCloud
 
 ICLOUD = "https://caldav.icloud.com/"
 CALENDAR_NAME = "Lịch hẹn"
+ALARM_MARK = "⏰"  # ứng dụng báo thức trên iPhone tìm ký hiệu này trong tên sự kiện
 NS = {"d": "DAV:", "c": "urn:ietf:params:xml:ns:caldav"}
 
 
@@ -953,6 +831,7 @@ def ics(uid, appt, rev, files=(), part=0):
         return out
 
     lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//lichhen//VI"]
+    title = f"{ALARM_MARK} {appt['text']}" if appt["alarm"] else appt["text"]
     first = appt["start"] if appt["repeat"] else base_time(appt)
     at = day_times(first, appt["times"])[part]  # khi lặp thì là lần đầu của chuỗi
     if appt["repeat"]:
@@ -969,7 +848,7 @@ def ics(uid, appt, rev, files=(), part=0):
     else:
         times = [f"DTSTART:{utc(at)}", f"DTEND:{utc(at + 1800)}"]
     lines += ["BEGIN:VEVENT", f"UID:{uid}", f"DTSTAMP:{utc(time.time())}", f"SEQUENCE:{rev}",
-              *times, f"SUMMARY:{esc(appt['text'])}"]
+              *times, f"SUMMARY:{esc(title)}"]
     links = appt["link"].split()
     if links:
         lines.append(f"URL;VALUE=URI:{links[0]}")
@@ -1147,15 +1026,7 @@ def desktop_tick(store):
     for a in rows:
         # Lời nhắc sớm mà giờ hẹn cũng đã qua thì chỉ cần báo giờ hẹn.
         if not (a["at"] < a["appt_at"] <= now):
-            alarm = store.db.execute("SELECT alarm FROM appt WHERE id=?",
-                                     (a["appt_id"],)).fetchone()
-            if alarm and alarm[0] and a["at"] == a["appt_at"] and now <= a["at"] + LATE:
-                subprocess.Popen([sys.executable, os.path.abspath(__file__), "ring", "--",
-                                  alert_title(a, now), a["text"]],
-                                 start_new_session=True, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            else:
-                notify_desktop(alert_title(a, now), a["text"])
+            notify_desktop(alert_title(a, now), a["text"])
         with store.db:
             store.db.execute("UPDATE alert SET desktop_done=1 WHERE id=?", (a["id"],))
     store.purge_files()
@@ -1413,8 +1284,6 @@ def missing_packages():
         need.append("chafa")  # xem trước ảnh trong terminal
     if not shutil.which("notify-send"):
         need.append("libnotify-bin")
-    if not any(shutil.which(p[0]) for p in PLAYERS):
-        need.append("pulseaudio-utils")  # phát chuông báo thức
     daemons = ("dunst", "mako", "xfce4-notifyd", "swaync", "deadd-notification-center")
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
     if desktop in ("", "i3", "sway") and not any(shutil.which(d) for d in daemons):
@@ -1878,8 +1747,7 @@ LỊCH HẸN
   Space        đánh dấu nhiều lịch hẹn
   dd           xóa (3dd: xóa 3 dòng; có đánh dấu thì xóa các dòng đó)
                lịch lặp lại thì xóa mọi lần
-  !            bật, tắt báo thức: chuông reo tới khi tắt
-  s            tắt chuông đang reo
+  !            bật, tắt báo thức trên iPhone
   u            hoàn tác
 
 FILE ĐÍNH KÈM
@@ -2070,7 +1938,7 @@ class Form:
              "12:00 20:00 | 3 +15 (3 lần nữa, cách 15 phút) | 2 +4h",
              "để trống, hoặc: ngày | 2 tuần | T2 T4 T6 | tháng đến 30/6",
              "số phút, để trống nếu chỉ cần báo đúng giờ",
-             "gõ x để chuông reo tới khi bạn tắt",
+             "gõ x để iPhone reo như báo thức",
              "không bắt buộc, nhiều link thì cách nhau bằng dấu cách")
 
     def __init__(self, row=None, rewrite=False):
@@ -2402,7 +2270,7 @@ class App:
         if r["before"]:
             lines.append((f"Nhắc thêm trước {r['before']} phút", 0))
         if r["alarm"]:
-            lines.append(("! Báo thức: chuông reo tới khi tắt", self.yellow))
+            lines.append(("! Reo như báo thức trên iPhone", self.yellow))
         if settings().get("icloud"):
             synced = self.store.is_synced(r["id"])
             lines.append(("Đã đồng bộ với iPhone" if synced else "Đang chờ đồng bộ với iPhone",
@@ -2569,9 +2437,6 @@ class App:
             self.put(y, 0, label, self.cyan)
             return y, self.draw_editor(y, text_width(label), width - text_width(label) - 1,
                                        self.prompt, True)
-        ringing = self.store.get_status(RINGING)
-        if ringing:
-            problems = [f"Đang reo: {ringing.partition(' ')[2]}. Bấm s để tắt chuông"]
         self.put(y - 1, 1, "  ".join(problems), self.red)
         field = self.form and self.form.field
         mode = ("INSERT" if field and field.insert else
@@ -2812,9 +2677,7 @@ class App:
                 self.store.toggle_alarm(self.current()["id"])
                 self.undo.append([("alarm", self.current()["id"])])
                 self.say("Đã tắt báo thức" if self.current()["alarm"] else
-                         "Đã bật báo thức: chuông reo tới khi tắt")
-        elif cmd == "s":
-            self.store.set_status(RINGING, "")
+                         "Đã bật báo thức trên iPhone")
         elif cmd == "A":
             self.pick_with_yazi()
         elif cmd == "u":
@@ -3143,14 +3006,7 @@ def main():
                    help="kèm link, dùng được nhiều lần")
     s.add_argument("--attach", action="append", default=[], metavar="FILE",
                    help="đính kèm file, dùng được nhiều lần")
-    s.add_argument("--alarm", action="store_true", help="chuông reo tới khi tắt")
-    s = add("sound", cmd_sound, "chọn nhạc báo thức và phát thử")
-    s.add_argument("file", nargs="?")
-    s.add_argument("--default", action="store_true", help="dùng lại tiếng chuông có sẵn")
-    add("stop", cmd_stop, "tắt chuông đang reo")
-    s = add("ring", cmd_ring, "reo báo thức, do tiến trình nền gọi")
-    s.add_argument("title")
-    s.add_argument("text")
+    s.add_argument("--alarm", action="store_true", help="reo như báo thức trên iPhone")
     s = add("attach", cmd_attach, "đính kèm file vào lịch hẹn")
     s.add_argument("id", type=int)
     s.add_argument("file", nargs="+")
