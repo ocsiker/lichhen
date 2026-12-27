@@ -1756,6 +1756,7 @@ KHI THÊM HOẶC SỬA LỊCH HẸN
   d c y        kết hợp với phép di chuyển: dw, c$, ciw, dt,
   x D C s S r p P u             như trong vim
   j k  Tab     sang ô khác
+  Shift-Enter  về ô trước (terminal không hỗ trợ thì dùng Shift-Tab)
   Enter        ô kế tiếp (insert), lưu (normal)
   Ctrl-Enter   lưu ngay từ ô bất kỳ (terminal không hỗ trợ thì dùng Alt-Enter)
   :w  ZZ       lưu
@@ -1862,13 +1863,13 @@ def render_image(path, width, height):
     return out if done.returncode == 0 and out else None
 
 
-# ---- phím Ctrl-Enter
+# ---- phím Ctrl-Enter và Shift-Enter
 
-SAVE_KEY = "<save>"
+SAVE_KEY, BACK_KEY = "<save>", "<back>"
 
 
-def report_ctrl_enter(on):
-    """Bình thường terminal gửi Ctrl-Enter giống hệt Enter. Nhờ nó gửi mã riêng.
+def report_modified_enter(on):
+    """Bình thường terminal gửi các phím này giống hệt Enter. Nhờ nó gửi mã riêng.
 
     Có hai cách: giao thức bàn phím của kitty, và modifyOtherKeys của xterm. Terminal
     không biết thì bỏ qua.
@@ -1886,6 +1887,8 @@ def decode_key(sequence):
         return arrows[sequence[-1]]
     if sequence == "3~":
         return curses.KEY_DC
+    if sequence == "Z":  # Shift-Tab
+        return BACK_KEY
     m = re.fullmatch(r"(\d+)(?:;(\d+))?u", sequence)
     if m:
         code, modifiers = int(m[1]), int(m[2] or 1) - 1
@@ -1900,9 +1903,11 @@ def decode_key(sequence):
     if code in keypad and code != 57414:
         return keypad[code]
     code = keypad.get(code, code)
-    alt, ctrl = modifiers & 2, modifiers & 4
+    shift, alt, ctrl = modifiers & 1, modifiers & 2, modifiers & 4
     if code == 13:
-        return SAVE_KEY if ctrl or alt else "\n"
+        return SAVE_KEY if ctrl or alt else BACK_KEY if shift else "\n"
+    if code == 9 and shift:
+        return BACK_KEY
     if code in (9, 27, 127):
         return chr(code)
     if ctrl and not alt and 64 <= code < 128:
@@ -2445,6 +2450,10 @@ class App:
                 self.save_form()
                 return
             k = "\n"
+        elif k == BACK_KEY:
+            if self.form and not self.prompt and self.form.index > 0:
+                self.form.move(-1)
+            return
         if self.view_id and not self.form:
             self.view_key(k)
             return
@@ -2739,12 +2748,12 @@ class App:
             return
         with tempfile.TemporaryDirectory() as folder:
             chosen = Path(folder) / "chosen"
-            report_ctrl_enter(False)
+            report_modified_enter(False)
             curses.endwin()
             subprocess.run(["yazi", f"--chooser-file={chosen}"])
             self.screen.clearok(True)
             self.screen.refresh()
-            report_ctrl_enter(True)
+            report_modified_enter(True)
             self.shown_image = None
             paths = chosen.read_text().splitlines() if chosen.exists() else []
         if paths:
@@ -2877,6 +2886,8 @@ class App:
                     k = BACKSPACE[0]
                 elif k == curses.KEY_ENTER:
                     k = "\n"
+                elif k == curses.KEY_BTAB:
+                    k = BACK_KEY
                 elif editor and editor.insert and k in self.KEYS:
                     if k in (curses.KEY_LEFT, curses.KEY_RIGHT):
                         editor.pos += 1 if k == curses.KEY_RIGHT else -1
@@ -2904,11 +2915,11 @@ def use_utf8():
 def run_app(screen, adding):
     app = App(screen, adding)
     screen.refresh()
-    report_ctrl_enter(True)
+    report_modified_enter(True)
     try:
         app.run()
     finally:
-        report_ctrl_enter(False)
+        report_modified_enter(False)
 
 
 def cmd_ui(_args, adding=False):

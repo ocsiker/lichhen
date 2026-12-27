@@ -159,7 +159,18 @@ Bấm `a` để thêm. Có sáu ô:
 
 Khi thêm, bạn ở sẵn chế độ insert: gõ xong một ô thì bấm `Enter` để sang ô kế, bấm `Enter` ở ô cuối để lưu.
 
-**Lưu nhanh:** bấm `Ctrl-Enter` ở bất kỳ ô nào. Chỉ cần có nội dung và thời gian là đủ, các ô khác để trống cũng được. Một số terminal, ví dụ GNOME Terminal, và tmux gửi `Ctrl-Enter` giống hệt `Enter`. Khi đó hãy dùng `Alt-Enter`.
+**Quay lại ô trước:** bấm `Shift-Enter` hoặc `Shift-Tab`.
+
+**Lưu nhanh:** bấm `Ctrl-Enter` ở bất kỳ ô nào. Chỉ cần có nội dung và thời gian là đủ, các ô khác để trống cũng được. Một số terminal, ví dụ GNOME Terminal, và tmux gửi `Ctrl-Enter` và `Shift-Enter` giống hệt `Enter`. Khi đó hãy dùng `Alt-Enter` để lưu và `Shift-Tab` để quay lại.
+
+**Alacritty 0.13** nhận được `Ctrl-Enter` nhưng gửi `Shift-Enter` như `Enter`. Muốn dùng `Shift-Enter`, thêm đoạn này vào `~/.config/alacritty/alacritty.toml`:
+
+```toml
+[[keyboard.bindings]]
+key = "Enter"
+mods = "Shift"
+chars = "\u001b[13;2u"
+```
 
 Khi sửa, bạn bắt đầu ở chế độ normal.
 
