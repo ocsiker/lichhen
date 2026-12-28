@@ -228,7 +228,13 @@ Cài một lần:
 2. Thêm từ khóa `⏰`.
 3. Nếu được hỏi, chọn lịch "Lịch hẹn" và đặt báo thức đúng giờ sự kiện.
 
-Hãy thử với một lịch hẹn gần trước khi dựa vào nó. iOS quyết định lúc nào ứng dụng chạy nền, nên với lịch vừa thêm sát giờ, hãy mở KeyAlarm một lần để nó nhận lịch mới. Linux vẫn báo lịch này như bình thường.
+iOS quyết định lúc nào KeyAlarm được chạy nền, nên lịch vừa thêm có thể chưa được đặt báo thức. Để KeyAlarm quét lại thường xuyên hơn:
+
+1. Trên iPhone, mở **Settings → Apps → Calendar → Accounts → Fetch New Data**, bật **Push** và chọn **15 min** (KeyAlarm [khuyên chọn mức này](https://ltng.jp/keyalarm/en/guide)). Bật cả **Background App Refresh** cho KeyAlarm.
+2. Trong KeyAlarm, mở **Settings → When events are slow to arrive** để xem tên hành động Shortcuts dùng để cập nhật báo thức.
+3. Trong ứng dụng Shortcuts, tạo automation loại **App**, chọn các ứng dụng bạn hay dùng, chọn **Is Closed** và **Run Immediately**, rồi thêm hành động của KeyAlarm ở bước 2.
+
+Lịch chỉ reo khi đã có trong tab **Scheduled** của KeyAlarm. Với lịch sát giờ, hãy mở tab này và kéo xuống để quét lại. Mặc định KeyAlarm đặt tối đa 30 báo thức cùng lúc. Linux vẫn báo lịch này như bình thường.
 
 ### Dùng lệnh
 
